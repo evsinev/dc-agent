@@ -28,6 +28,8 @@ EnvironmentFile=/etc/dc-agent/env
 # hands it over as fd 0; the agent may not bind or listen on anything itself. The drop-in replaces
 # this line (ExecStart= first) with one that adds the command directories, services and ports.
 # --rd on the service roots: the agent's path check lists them, it reads no run script.
+# --ro /proc/self/*: a rule holds the inode seen now, procfs makes a new one after a dentry eviction —
+# the agent reads these files at start only, mountinfo through the file it opened at start.
 ExecStart=/opt/dc-agent/dc-agent-landlock --min-abi 6 --listen-tcp 127.0.0.1:8051 \
   --rx /opt/dc-agent/dc-agent \
   --rx /usr/lib64/ld-linux-x86-64.so.2 --ro /usr/lib64 --ro /etc/ld.so.cache \
