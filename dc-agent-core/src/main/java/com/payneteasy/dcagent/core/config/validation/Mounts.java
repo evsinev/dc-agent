@@ -1,7 +1,6 @@
 package com.payneteasy.dcagent.core.config.validation;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -29,11 +28,7 @@ final class Mounts {
 
     /** This process's mounts; none when not Linux. */
     static Mounts read() throws IOException {
-        Path mountinfo = Path.of("/proc/self/mountinfo");
-        if (!Files.isReadable(mountinfo)) {
-            return new Mounts(List.of());
-        }
-        return parse(Files.readAllLines(mountinfo));
+        return parse(MountInfo.self().lines());
     }
 
     /** {@code id parent major:minor root point options ...} */

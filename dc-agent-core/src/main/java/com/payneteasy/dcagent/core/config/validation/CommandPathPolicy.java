@@ -186,12 +186,8 @@ public class CommandPathPolicy {
 
     /** A mount point strictly inside the directory (from /proc/self/mountinfo), null when none or not Linux. */
     public static String mountInside(Path aDir) {
-        Path mountinfo = Path.of("/proc/self/mountinfo");
-        if (!java.nio.file.Files.isReadable(mountinfo)) {
-            return null;
-        }
         try {
-            for (String line : java.nio.file.Files.readAllLines(mountinfo)) {
+            for (String line : MountInfo.self().lines()) {
                 String[] fields = line.split(" ");
                 if (fields.length > 4) {
                     Path point = Path.of(Mounts.unescape(fields[4]));

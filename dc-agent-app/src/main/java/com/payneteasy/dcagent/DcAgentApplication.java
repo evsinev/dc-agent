@@ -23,6 +23,7 @@ import com.payneteasy.dcagent.core.config.validation.CommandConfigValidator;
 import com.payneteasy.dcagent.core.config.validation.CommandPathPolicy;
 import com.payneteasy.dcagent.core.config.validation.ConfigCheckMode;
 import com.payneteasy.dcagent.core.config.validation.ConfigDirAudit;
+import com.payneteasy.dcagent.core.config.validation.MountInfo;
 import com.payneteasy.dcagent.core.modules.docker.dirs.ServicesDefinitionDir;
 import com.payneteasy.dcagent.core.modules.docker.dirs.ServicesLogDir;
 import com.payneteasy.dcagent.core.modules.docker.dirs.TempDir;
@@ -587,6 +588,8 @@ public class DcAgentApplication {
     void start(IStartupConfig aConfig, File aConfigDir) throws Exception {
         logTrustStore();
         checkControlPlaneToken(aConfig.isControlPlaneEnabled(), aConfig.controlPlaneToken());
+        // now, while the sandbox rule on it holds: a procfs file opened later by name may be denied
+        MountInfo.self().open();
 
         Duration               idleTimeout = Units.parseDuration(aConfig.getJettyIdleTimeout());
         CommandConfigValidator validator   = commandConfigValidator(aConfig, aConfigDir.toPath());
