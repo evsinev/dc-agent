@@ -103,6 +103,13 @@
     <dependencyManagement>
         <dependencies>
 
+            <!-- Pin transitive commons-codec (commons-compress 1.19.0, jgit 1.22.1) to fix CVE-2026-119078, CVE-2026-124077 -->
+            <dependency>
+                <groupId>commons-codec</groupId>
+                <artifactId>commons-codec</artifactId>
+                <version>1.23.0</version>
+            </dependency>
+
             <dependency>
                 <groupId>com.payneteasy.dc-agent</groupId>
                 <artifactId>dc-agent-core</artifactId>
