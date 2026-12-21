@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static java.nio.charset.StandardCharsets.ISO_8859_1;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -226,7 +227,8 @@ public class VersionPublisherTest {
         try (VersionArchive archive = ZipFixtures.archive(zip)) {
             // the upload changes on disk between the passes (same size, stored: no decompression error)
             byte[] bytes = Files.readAllBytes(zip);
-            int    at    = new String(bytes, UTF_8).indexOf("BBBB");
+            // ISO_8859_1: one char per byte, so the index is a byte offset whatever the ZIP headers hold
+            int    at    = new String(bytes, ISO_8859_1).indexOf("BBBB");
             try (RandomAccessFile file = new RandomAccessFile(zip.toFile(), "rw")) {
                 file.seek(at);
                 file.write("XXXX".getBytes(UTF_8));
