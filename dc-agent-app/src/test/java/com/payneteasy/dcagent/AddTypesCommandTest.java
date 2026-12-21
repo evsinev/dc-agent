@@ -1,0 +1,146 @@
+package com.payneteasy.dcagent;
+
+import com.google.gson.JsonParser;
+import com.payneteasy.dcagent.core.config.validation.CommandConfigValidator;
+import com.payneteasy.dcagent.core.config.validation.CommandPathPolicy;
+import com.payneteasy.dcagent.core.util.gson.Gsons;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.io.StringReader;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.assertThat;
+
+public class AddTypesCommandTest {
+
+    private static final String KEY   = "not-a-real-key";
+    private static final String KEYS  = "\"apiKeys\":{\"" + KEY + "\":\"the-owner\"}";
+
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
+
+    private Path   dir;
+    private int    exit;
+
+    @Before
+    public void setUp() throws Exception {
+        dir = tmp.newFolder("config").toPath().toRealPath();
+    }
+
+    private void config(String aFile, String aText) throws Exception {
+        Files.writeString(dir.resolve(aFile), aText);
+    }
+
+    private String type(String aFile) throws Exception {
+        return JsonParser.parseString(Files.readString(dir.resolve(aFile))).getAsJsonObject().get("type").getAsString();
+    }
+
+    private String run(String aInput, String... aArgs) throws Exception {
+        String[] args = new String[aArgs.length + 1];
+        args[0] = AddTypesCommand.NAME;
+        System.arraycopy(aArgs, 0, args, 1, aArgs.length);
+        CommandConfigValidator validator = new CommandConfigValidator(Gsons.PRETTY_GSON, Duration.ofMinutes(10),
+                new CommandPathPolicy(List.of(Path.of("/opt"), Path.of("/srv")), List.of(dir), List.of(Path.of("/service"))));
+        ByteArrayOutputStream  out       = new ByteArrayOutputStream();
+        exit = new AddTypesCommand(validator, new BufferedReader(new StringReader(aInput)), new PrintStream(out, true, UTF_8))
+                .run(dir, AddTypesCommand.Options.parse(args));
+        String text = out.toString(UTF_8);
+        assertThat(text).doesNotContain(KEY).doesNotContain("the-owner");
+        return text;
+    }
+
+    @Test
+    public void clear_types_are_written_and_everything_else_is_kept() throws Exception {
+        config("site.json", "{\"dir\":\"/opt/site\"," + KEYS + "}");
+        config("cards.json", "{\"dir\":\"/opt/cards\",\"extension\":\"zip\"," + KEYS + "}");
+        config("dc-docker.yml", "apiKeys:\n  " + KEY + ": the-owner\n");
+        config("typed.json", "{\"type\":\"ZIP_DIRS\",\"dir\":\"/opt/t\"," + KEYS + "}");
+        String typed = Files.readString(dir.resolve("typed.json"));
+
+        assertThat(run("")).contains("WOULD WRITE site.json: type ZIP_ARCHIVE", "Nothing written");
+        assertThat(exit).isZero();
+        assertThat(dir.resolve("dc-docker.yml")).exists();
+
+        run("", "--write");
+        assertThat(exit).isZero();
+        assertThat(type("site.json")).isEqualTo("ZIP_ARCHIVE");
+        assertThat(type("cards.json")).isEqualTo("SAVE_ARTIFACT");
+        assertThat(type("dc-docker.json")).isEqualTo("DOCKER");
+        assertThat(dir.resolve("dc-docker.yml")).doesNotExist();
+        assertThat(Files.readString(dir.resolve("site.json"))).contains(KEY, "the-owner", "/opt/site");
+        assertThat(dir.resolve("typed.json")).hasContent(typed);
+
+        assertThat(run("", "--write")).contains("Nothing to do");
+    }
+
+    @Test
+    public void an_unclear_type_is_asked_for_and_the_config_is_shown_without_its_secrets() throws Exception {
+        config("app.json", "{\"dir\":\"/opt/app\",\"token\":\"s3cret\"," + KEYS + "}");
+
+        assertThat(run("")).contains("CHOOSE app.json: can be [ZIP_ARCHIVE, ZIP_DIRS");
+        assertThat(exit).isEqualTo(1);
+
+        String asked = run("7\n2\n", "--write");
+        assertThat(asked).contains("dir: \"/opt/app\"", "token: # not shown", "1) ZIP_ARCHIVE", "2) ZIP_DIRS").doesNotContain("s3cret");
+        assertThat(exit).isZero();
+        assertThat(type("app.json")).isEqualTo("ZIP_DIRS");
+    }
+
+    @Test
+    public void without_an_answer_nothing_is_written() throws Exception {
+        String app = "{\"dir\":\"/opt/app\",\"unknown\":1," + KEYS + "}";
+        config("app.json", app);
+
+        for (String input : new String[]{"", "\n"}) {
+            assertThat(run(input, "--write")).contains("SKIP app.json");
+            assertThat(exit).isEqualTo(1);
+            assertThat(dir.resolve("app.json")).hasContent(app);
+        }
+    }
+
+    @Test
+    public void the_type_can_be_given_and_wins_over_the_assumed_one() throws Exception {
+        config("app.json", "{\"jarFilename\":\"/opt/app/app.jar\",\"serviceName\":\"app\"," + KEYS + "}");
+        config("dirs.json", "{\"dir\":\"/opt/dirs\"," + KEYS + "}");
+
+        assertThat(run("")).contains("app.json: type JAR (assumed", "app=NODE", "dirs.json: type ZIP_ARCHIVE (assumed", "dirs=ZIP_DIRS");
+        run("", "--write", "--type", "app=NODE", "--type", "dirs=ZIP_DIRS");
+        assertThat(exit).isZero();
+        assertThat(type("app.json")).isEqualTo("NODE");
+        assertThat(type("dirs.json")).isEqualTo("ZIP_DIRS");
+
+        assertThat(run("", "--type", "typo=JAR")).contains("typo: no config");
+        assertThat(exit).isEqualTo(1);
+    }
+
+    @Test
+    public void a_config_the_agent_would_still_refuse_is_left_alone() throws Exception {
+        config("out.json", "{\"dir\":\"/home/x\"," + KEYS + "}");
+        config("twice.json", "{\"dir\":\"/opt/x\"," + KEYS + "}");
+        config("twice.yml", "dir: /opt/x\n");
+        config("broken.json", "{\"dir\":");
+
+        assertThat(run("", "--write")).contains("SKIP out.json", "SKIP twice.json", "SKIP twice.yml", "SKIP broken.json");
+        assertThat(exit).isEqualTo(1);
+        assertThat(Files.readString(dir.resolve("out.json"))).doesNotContain("type");
+        assertThat(dir.resolve("twice.yml")).exists();
+    }
+
+    @Test
+    public void wrong_arguments_are_a_usage_error() {
+        for (String[] args : new String[][]{{"add-types", "--wrte"}, {"add-types", "--type"}, {"add-types", "--type", "a=NOPE"},
+                {"add-types", "--type", "a"}, {"add-types", "--type", "a=DOCKER_PUSH"}}) {
+            assertThat(AddTypesCommand.Options.parse(args)).as(String.join(" ", args)).isNull();
+        }
+    }
+}

@@ -142,6 +142,16 @@ public class DcAgentApplication {
                 return 1;
             }
         }
+        if (aArgs.length >= 1 && AddTypesCommand.NAME.equals(aArgs[0]) && AddTypesCommand.Options.parse(aArgs) != null) {
+            try {
+                checkConfigDirVariable(System.getenv(CONFIG_DIR_VARIABLE), System.getProperty(CONFIG_DIR_VARIABLE));
+                IStartupConfig config = StartupParametersFactory.getStartupParameters(IStartupConfig.class);
+                return addTypes(config, CONFIG_DIR, AddTypesCommand.Options.parse(aArgs), System.in, System.out);
+            } catch (Exception e) {
+                System.out.println(AddTypesCommand.NAME + " failed: " + e.getMessage());
+                return 1;
+            }
+        }
         if (aArgs.length >= 2 && FETCH_JWKS.equals(aArgs[0]) && (aArgs.length == 2 || (aArgs.length == 4 && "--issuer".equals(aArgs[2])))) {
             try (java.net.http.HttpClient client = com.payneteasy.dcagent.core.auth.gitlab.JwksFetcher.client()) {
                 return fetchJwks(keysDir(CONFIG_DIR), aArgs[1], aArgs.length == 4 ? aArgs[3] : null,
@@ -151,10 +161,12 @@ public class DcAgentApplication {
                 return 1;
             }
         }
-        System.err.println("Usage: " + selfCommand() + " [" + CHECK_CONFIG + " | " + HASH_KEY + " | " + MIGRATE_KEYS + " [--write]"
+        System.err.println("Usage: " + selfCommand() + " [" + CHECK_CONFIG + " | " + AddTypesCommand.NAME + " [--write] [--type <command>=<TYPE>]…"
+                + " | " + HASH_KEY + " | " + MIGRATE_KEYS + " [--write]"
                 + " | " + FETCH_JWKS + " <issuer-name> [--issuer https://…] | " + com.payneteasy.dcagent.systemd.SystemdUnitCommand.NAME + " […]]");
         System.err.println("  no arguments  run the agent");
         System.err.println("  " + CHECK_CONFIG + "  check " + CONFIG_DIR + " as the agent does at start; exit 0 when it would start");
+        System.err.println("  " + AddTypesCommand.NAME + "     show the type each config without one would get; --write asks where it is not clear, then writes");
         System.err.println("  " + HASH_KEY + "      read a key from stdin, print sha256:<hex> to put into keys (type SHA256)");
         System.err.println("  " + MIGRATE_KEYS + "  show how apiKeys would become keys; --write rewrites the configs");
         System.err.println("  " + FETCH_JWKS + "    refresh <keys dir>/<issuer-name>.json from the issuer's OpenID discovery (--issuer for a new one)");
@@ -188,9 +200,23 @@ public class DcAgentApplication {
      * checked as the agent would check it; with {@code --write} only the configs that pass are written.
      */
     static int migrateKeys(IStartupConfig aConfig, Path aConfigDir, boolean aWrite, PrintStream aOut) throws java.io.IOException {
-        if (!aWrite) {
-            return migrateKeysLocked(aConfig, aConfigDir, false, aOut);
-        }
+        return aWrite ? withConfigLock(aConfigDir, MIGRATE_KEYS, aOut, () -> migrateKeysLocked(aConfig, aConfigDir, true, aOut))
+                : migrateKeysLocked(aConfig, aConfigDir, false, aOut);
+    }
+
+    static int addTypes(IStartupConfig aConfig, Path aConfigDir, AddTypesCommand.Options aOptions, java.io.InputStream aIn, PrintStream aOut)
+            throws java.io.IOException {
+        AddTypesCommand command = new AddTypesCommand(commandConfigValidator(aConfig, aConfigDir),
+                new java.io.BufferedReader(new java.io.InputStreamReader(aIn, java.nio.charset.StandardCharsets.UTF_8)), aOut);
+        return aOptions.write() ? withConfigLock(aConfigDir, AddTypesCommand.NAME, aOut, () -> command.run(aConfigDir, aOptions))
+                : command.run(aConfigDir, aOptions);
+    }
+
+    private interface ConfigWrite {
+        int run() throws java.io.IOException;
+    }
+
+    private static int withConfigLock(Path aConfigDir, String aCommand, PrintStream aOut, ConfigWrite aWrite) throws java.io.IOException {
         // the same lock a running agent holds: no control-plane write between reading and writing
         try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(aConfigDir.resolve(CONFIG_LOCK),
                 java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
@@ -201,10 +227,10 @@ public class DcAgentApplication {
                 lock = null;
             }
             if (lock == null) {
-                aOut.println(MIGRATE_KEYS + ": the agent is running (it holds " + aConfigDir.resolve(CONFIG_LOCK) + "); stop it first");
+                aOut.println(aCommand + ": the agent is running (it holds " + aConfigDir.resolve(CONFIG_LOCK) + "); stop it first");
                 return 1;
             }
-            return migrateKeysLocked(aConfig, aConfigDir, true, aOut);
+            return aWrite.run();
         }
     }
 
@@ -737,7 +763,7 @@ public class DcAgentApplication {
     private static void refuseOn(List<String> aProblems, Path aConfigDir) {
         if (!aProblems.isEmpty()) {
             throw new IllegalStateException("Refusing to start: " + aProblems.size() + " problem(s) in " + aConfigDir
-                    + " (" + selfCommand() + " " + CHECK_CONFIG + " lists them too):\n  - " + String.join("\n  - ", aProblems));
+                    + " (" + selfCommand() + " " + CHECK_CONFIG + " lists them too; " + AddTypesCommand.NAME + " adds a missing type):\n  - " + String.join("\n  - ", aProblems));
         }
     }
 
