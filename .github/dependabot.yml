@@ -28,3 +28,7 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    groups:
+      # init, analyze and upload-sarif must be of one version: analyze refuses another init
+      codeql-action:
+        patterns: [ "github/codeql-action/*" ]
