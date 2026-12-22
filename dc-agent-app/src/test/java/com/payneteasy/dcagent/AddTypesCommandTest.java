@@ -45,14 +45,17 @@ public class AddTypesCommandTest {
         return JsonParser.parseString(Files.readString(dir.resolve(aFile))).getAsJsonObject().get("type").getAsString();
     }
 
+    private CommandConfigValidator validator() {
+        return new CommandConfigValidator(Gsons.PRETTY_GSON, Duration.ofMinutes(10),
+                new CommandPathPolicy(List.of(Path.of("/opt"), Path.of("/srv")), List.of(dir), List.of(Path.of("/service"))));
+    }
+
     private String run(String aInput, String... aArgs) throws Exception {
         String[] args = new String[aArgs.length + 1];
         args[0] = AddTypesCommand.NAME;
         System.arraycopy(aArgs, 0, args, 1, aArgs.length);
-        CommandConfigValidator validator = new CommandConfigValidator(Gsons.PRETTY_GSON, Duration.ofMinutes(10),
-                new CommandPathPolicy(List.of(Path.of("/opt"), Path.of("/srv")), List.of(dir), List.of(Path.of("/service"))));
         ByteArrayOutputStream  out       = new ByteArrayOutputStream();
-        exit = new AddTypesCommand(validator, new BufferedReader(new StringReader(aInput)), new PrintStream(out, true, UTF_8))
+        exit = new AddTypesCommand(validator(), new BufferedReader(new StringReader(aInput)), new PrintStream(out, true, UTF_8))
                 .run(dir, AddTypesCommand.Options.parse(args));
         String text = out.toString(UTF_8);
         assertThat(text).doesNotContain(KEY).doesNotContain("the-owner");
@@ -91,7 +94,7 @@ public class AddTypesCommandTest {
         assertThat(exit).isEqualTo(1);
 
         String asked = run("7\n2\n", "--write");
-        assertThat(asked).contains("dir: \"/opt/app\"", "token: # not shown", "1) ZIP_ARCHIVE", "2) ZIP_DIRS").doesNotContain("s3cret");
+        assertThat(asked).contains("dir: \"/opt/app\"", "# an unknown field, its name not shown", "1) ZIP_ARCHIVE", "2) ZIP_DIRS").doesNotContain("s3cret").doesNotContain("token");
         assertThat(exit).isZero();
         assertThat(type("app.json")).isEqualTo("ZIP_DIRS");
     }
@@ -134,6 +137,28 @@ public class AddTypesCommandTest {
         assertThat(exit).isEqualTo(1);
         assertThat(Files.readString(dir.resolve("out.json"))).doesNotContain("type");
         assertThat(dir.resolve("twice.yml")).exists();
+    }
+
+    @Test
+    public void a_config_edited_while_the_question_was_open_is_not_overwritten() throws Exception {
+        String edited = "dir: /opt/app\nunknown: 2\n";
+        config("app.yml", "dir: /opt/app\nunknown: 1\n");
+        BufferedReader answerAfterEdit = new BufferedReader(new StringReader("")) {
+            @Override
+            public String readLine() throws java.io.IOException {
+                Files.writeString(dir.resolve("app.yml"), edited);
+                return "1";
+            }
+        };
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+
+        exit = new AddTypesCommand(validator(), answerAfterEdit, new PrintStream(out, true, UTF_8))
+                .run(dir, AddTypesCommand.Options.parse(new String[]{"add-types", "--write"}));
+
+        assertThat(out.toString(UTF_8)).contains("SKIP app.yml");
+        assertThat(exit).isEqualTo(1);
+        assertThat(dir.resolve("app.yml")).hasContent(edited);
+        assertThat(dir.resolve("app.json")).doesNotExist();
     }
 
     @Test

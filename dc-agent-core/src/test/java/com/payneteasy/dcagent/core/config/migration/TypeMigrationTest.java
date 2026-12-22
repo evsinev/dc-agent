@@ -3,6 +3,7 @@ package com.payneteasy.dcagent.core.config.migration;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.payneteasy.dcagent.core.config.model.TaskType;
+import com.payneteasy.dcagent.core.config.validation.CommandConfigFile;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -53,6 +54,40 @@ public class TypeMigrationTest {
     }
 
     @Test
+    public void a_fixed_name_with_the_fields_of_another_type_is_a_choice() {
+        assertThat(candidates("fetch-url", "\"dir\":\"/opt/x\",\"extension\":\"zip\",")).containsExactly(TaskType.FETCH_URL, TaskType.SAVE_ARTIFACT);
+        assertThat(candidates("dc-docker", "\"dir\":\"/opt/x\",")).containsExactly(TaskType.DOCKER, TaskType.ZIP_ARCHIVE);
+    }
+
+    @Test
+    public void a_config_changed_since_the_plan_is_refused() throws Exception {
+        Path yaml = Files.writeString(dir.resolve("x.yml"), "dir: /opt/x\n");
+        TypeMigration.Untyped config = migration.plan(dir).get(0);
+        JsonObject typed = TypeMigration.withType(config.original(), TaskType.ZIP_ARCHIVE);
+        assertThat(TypeMigration.refusal(dir, config, typed)).isNull();
+
+        Files.writeString(yaml, "dir: /opt/y\n");
+        assertThat(TypeMigration.refusal(dir, config, typed)).contains("changed meanwhile");
+
+        Files.writeString(yaml, "dir: /opt/x\n");
+        Files.writeString(dir.resolve("x.json"), "{}");
+        assertThat(TypeMigration.refusal(dir, config, typed)).contains("changed meanwhile");
+
+        Files.delete(yaml);
+        assertThat(TypeMigration.refusal(dir, config, typed)).contains("does not exist");
+    }
+
+    @Test
+    public void a_config_that_would_grow_over_the_limit_is_refused() throws Exception {
+        String head = "{\"dir\":\"/opt/x\",\"apiKeys\":{\"made-up\":\"";
+        Files.writeString(dir.resolve("x.json"), head + "o".repeat((int) CommandConfigFile.MAX_BYTES - head.length() - 3) + "\"}}");
+        TypeMigration.Untyped config = migration.plan(dir).get(0);
+        assertThat(config.problem()).isNull();
+
+        assertThat(TypeMigration.refusal(dir, config, TypeMigration.withType(config.original(), TaskType.ZIP_ARCHIVE))).contains("larger than");
+    }
+
+    @Test
     public void unknown_fields_leave_a_choice() {
         assertThat(candidates("x", "\"dir\":\"/opt/x\",\"other\":1,")).hasSizeGreaterThan(1).doesNotContain(TaskType.DOCKER, TaskType.FETCH_URL);
         assertThat(candidates("x", "")).hasSizeGreaterThan(1);
@@ -71,7 +106,7 @@ public class TypeMigrationTest {
         String yaml = TypeMigration.describe(json("{\"dir\":\"/opt/\\u001b[2Jx\",\"delete\":true,\"token\":\"s3cret\",\"serviceName\":{\"a\":\"nested\"},"
                 + "\"apiKeys\":{\"made-up\":\"owner\"}}"));
 
-        assertThat(yaml.lines()).containsExactly("dir: \"/opt/?[2Jx\"", "delete: true", "token: # not shown", "serviceName: # not shown",
+        assertThat(yaml.lines()).containsExactly("dir: \"/opt/?[2Jx\"", "delete: true", "# an unknown field, its name not shown", "serviceName: # not shown",
                 "apiKeys: # not shown");
     }
 

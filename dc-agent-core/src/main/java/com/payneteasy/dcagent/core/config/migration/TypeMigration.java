@@ -11,6 +11,7 @@ import com.payneteasy.dcagent.core.util.gson.Gsons;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,7 +30,10 @@ public class TypeMigration {
 
     private static final String TYPE = "type";
 
-    /** Shown by {@link #describe}; any other field may hold a secret, so only its name is. */
+    /** What a command of any type has. */
+    private static final Set<String> COMMON = Set.of(TYPE, "apiKeys", "keys");
+
+    /** Shown by {@link #describe}; the value of any other field may be a secret. */
     private static final Set<String> SHOWN = Set.of("dir", "extension", "replaceDirChars", "delete", "versionFile", "versionPattern",
             "jarFilename", "warFilename", "serviceName", "serviceDir", "serviceLogFile", "serviceStopTimeout", "serviceStartTimeout",
             "waitDuration", "waitConnectTimeout", "waitReadTimeout", "waitTimeout", "maxBytes", "maxEntries", "maxUploadBytes");
@@ -76,14 +80,20 @@ public class TypeMigration {
         return untyped;
     }
 
-    /** By the fixed name, then by the fields only one kind of command has. */
+    /** By the fixed name, then by the fields only one kind of command has; both when they disagree. */
     static List<TaskType> candidates(String aName, JsonObject aObject) {
-        if ("dc-docker".equals(aName)) {
-            return List.of(TaskType.DOCKER);
+        TaskType byName = "dc-docker".equals(aName) ? TaskType.DOCKER : "fetch-url".equals(aName) ? TaskType.FETCH_URL : null;
+        if (byName == null) {
+            return byFields(aObject);
         }
-        if ("fetch-url".equals(aName)) {
-            return List.of(TaskType.FETCH_URL);
+        List<TaskType> types = new ArrayList<>(List.of(byName));
+        if (!COMMON.containsAll(aObject.keySet())) { // these two have no field of their own
+            types.addAll(byFields(aObject));
         }
+        return types;
+    }
+
+    private static List<TaskType> byFields(JsonObject aObject) {
         if (aObject.has("versionFile")) {
             return List.of(TaskType.ZIP_ARCHIVE_VERSION);
         }
@@ -117,7 +127,7 @@ public class TypeMigration {
     }
 
     private static boolean isOnlyDir(JsonObject aObject) {
-        return aObject.has("dir") && Set.of("dir", TYPE, "apiKeys", "keys").containsAll(aObject.keySet());
+        return aObject.has("dir") && aObject.keySet().stream().allMatch(name -> "dir".equals(name) || COMMON.contains(name));
     }
 
     /** The config with {@code type} as its first field. */
@@ -132,11 +142,15 @@ public class TypeMigration {
         return typed;
     }
 
-    /** The config as YAML for a person choosing the type: no key, no owner, no value of an unknown field. */
+    /** The config as YAML for a person choosing the type: no key, no owner, nothing of an unknown field. */
     public static String describe(JsonObject aObject) {
         StringBuilder yaml = new StringBuilder();
         for (Map.Entry<String, JsonElement> field : aObject.entrySet()) {
-            yaml.append(printable(field.getKey())).append(": ");
+            if (!CommandConfigFile.isKnownField(field.getKey())) {
+                yaml.append("# an unknown field, its name not shown").append(System.lineSeparator());
+                continue;
+            }
+            yaml.append(field.getKey()).append(": ");
             JsonElement value = field.getValue();
             if (SHOWN.contains(field.getKey()) && value.isJsonPrimitive()) {
                 JsonPrimitive primitive = value.getAsJsonPrimitive();
@@ -153,10 +167,37 @@ public class TypeMigration {
         return aText.replaceAll("\\p{Cntrl}", "?");
     }
 
+    /** Why the typed config must not be written over the source, or null. */
+    public static String refusal(Path aConfigDir, Untyped aConfig, JsonObject aTyped) {
+        if (toJson(aTyped).length > CommandConfigFile.MAX_BYTES) {
+            return "with the type it is larger than " + CommandConfigFile.MAX_BYTES + " bytes";
+        }
+        // edited by hand while the question was open: the lock does not stop an editor
+        JsonObject now;
+        try {
+            now = CommandConfigFile.read(aConfig.source());
+        } catch (RuntimeException e) {
+            return e.getMessage();
+        }
+        Path target = target(aConfigDir, aConfig);
+        if (!now.equals(aConfig.original()) || !aConfig.source().equals(target) && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            return "changed meanwhile; run the command again";
+        }
+        return null;
+    }
+
+    private static byte[] toJson(JsonObject aTyped) {
+        return Gsons.PRETTY_GSON.toJson(aTyped).getBytes(UTF_8);
+    }
+
+    private static Path target(Path aConfigDir, Untyped aConfig) {
+        return aConfigDir.resolve(aConfig.name() + ".json");
+    }
+
     /** Writes one config; a {@code .yml} becomes {@code <name>.json}, as in {@link ApiKeyMigration}. */
     public void write(Path aConfigDir, Untyped aConfig, JsonObject aTyped) throws IOException {
-        byte[] json   = Gsons.PRETTY_GSON.toJson(aTyped).getBytes(UTF_8);
-        Path   target = aConfigDir.resolve(aConfig.name() + ".json");
+        byte[] json   = toJson(aTyped);
+        Path   target = target(aConfigDir, aConfig);
         if (aConfig.source().equals(target)) {
             AtomicFiles.replace(target, json);
         } else {

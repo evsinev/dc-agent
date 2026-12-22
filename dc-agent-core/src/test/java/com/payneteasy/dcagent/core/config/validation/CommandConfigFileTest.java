@@ -165,4 +165,30 @@ public class CommandConfigFileTest {
                 .isInstanceOf(ConfigProblemException.class)
                 .hasMessageStartingWith("deep.json: not valid JSON");
     }
+
+    /** A key that fell out of apiKeys by a wrong indent is a top-level name. */
+    @Test
+    public void the_name_of_an_unknown_field_is_never_in_a_message() {
+        for (String json : new String[]{"{\"made-up\":1,\"made-up\":2}", "{\"made-up\":{\"a\":1,\"a\":2}}", "{\"made-up\":tru}", "{\"made-up\":[1,}"}) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> CommandConfigFile.parseJson(json)).as(json)
+                    .hasMessageNotContaining("made-up").hasMessageContaining("<unknown field>");
+        }
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CommandConfigFile.parseYaml("dir: /opt/x\nmade-up: a\nmade-up: b\n"))
+                .hasMessageNotContaining("made-up").hasMessageContaining("<unknown field>");
+    }
+
+    @Test
+    public void every_field_of_every_config_model_is_known() throws Exception {
+        java.lang.reflect.Field models = CommandConfigValidator.class.getDeclaredField("MODELS");
+        models.setAccessible(true);
+        for (Object model : ((java.util.Map<?, ?>) models.get(null)).values()) {
+            for (Class<?> type = (Class<?>) model; type != Object.class; type = type.getSuperclass()) {
+                for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                    if (!field.isSynthetic() && !java.lang.reflect.Modifier.isStatic(field.getModifiers())) {
+                        org.assertj.core.api.Assertions.assertThat(CommandConfigFile.isKnownField(field.getName())).as(type.getSimpleName() + "." + field.getName()).isTrue();
+                    }
+                }
+            }
+        }
+    }
 }

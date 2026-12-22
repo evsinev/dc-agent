@@ -98,6 +98,10 @@ final class AddTypesCommand {
         if (!problems.isEmpty()) {
             return skip(aConfig, "as " + type + ": " + String.join("; ", problems));
         }
+        String refusal = TypeMigration.refusal(aConfigDir, aConfig, typed);
+        if (refusal != null) {
+            return skip(aConfig, refusal);
+        }
         if (aOptions.write()) {
             migration.write(aConfigDir, aConfig, typed);
         }
