@@ -57,6 +57,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import static com.payneteasy.dcagent.operator.service.rollout.FakeAgent.change;
@@ -83,6 +84,8 @@ public class RolloutServiceTest {
     private RolloutRuns        runs;
     private RolloutServiceImpl service;
     private ManualChanges      manual;
+    /** Called while a mark is being written. */
+    private Runnable           onMark = () -> { };
 
     @Before
     public void setUp() throws Exception {
@@ -99,7 +102,19 @@ public class RolloutServiceTest {
 
     /** A new operator process over the same files. */
     private void start() {
-        marks = new ServiceMarkStore(runsDir);
+        marks = new ServiceMarkStore(runsDir) {
+            @Override
+            public void markPending(ServiceAddress aService, String aAppName, PendingType aType, String aRunId, long aNow) {
+                onMark.run();
+                super.markPending(aService, aAppName, aType, aRunId, aNow);
+            }
+
+            @Override
+            public void markStopped(ServiceAddress aService, String aAppName, boolean aStartLater, String aRunId, long aNow) {
+                onMark.run();
+                super.markStopped(aService, aAppName, aStartLater, aRunId, aNow);
+            }
+        };
         runs  = new RolloutRuns(new RunStore(runsDir, 200), marks, agent, clock);
         runs.markInterrupted();
         RepoInspector   inspector = new RepoInspector(repo.dir());
@@ -545,6 +560,60 @@ public class RolloutServiceTest {
     }
 
     @Test
+    public void stop_pressed_while_the_mark_is_written_prevents_the_change() throws Exception {
+        for (String activate : List.of("HANGUP", "STOP_START")) {
+            for (boolean pendingBefore : List.of(false, true)) {
+                agent.runningForHours("host-1");
+                agent.checks.put("host-1", configChange("api"));
+                if (pendingBefore) {
+                    marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
+                }
+                List<ServiceMark> before = marks.all();
+                RolloutPreviewResponse preview = preview(HEAD + "steps:\n  - update: api-1\n    activate: " + activate + "\n");
+                AtomicReference<String> runId = new AtomicReference<>();
+                CountDownLatch started = new CountDownLatch(1);
+                onMark = () -> {
+                    try {
+                        started.await(10, TimeUnit.SECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                    service.stopRun(new RolloutRunIdRequest(runId.get()));
+                };
+                runId.set(startRun(preview));
+                started.countDown();
+
+                assertThat(finish(runId.get()).getStatus()).isEqualTo(RunStatus.STOPPED);
+                assertThat(agent.changes).as(activate).isEmpty();
+                assertThat(marks.all()).as("the mark tells only of what was done").isEqualTo(before);
+                assertThat(new ServiceMarkStore(runsDir).all()).isEqualTo(before);
+                onMark = () -> { };
+                marks.clear(address(1).key());
+            }
+        }
+    }
+
+    @Test
+    public void files_are_not_written_after_a_late_answer_about_the_stop() throws Exception {
+        agent.runningForHours("host-1");
+        agent.checks.put("host-1", configChange("api"));
+        RolloutPreviewResponse preview = preview(HEAD + "steps:\n  - update: api-1\n    activate: STOP_START\n");
+        AtomicInteger views = new AtomicInteger(-1000);
+        agent.before = it -> views.set(0);
+        agent.onView = it -> {
+            if (views.incrementAndGet() == 3) {
+                clock.sleep(25_000);
+            }
+        };
+
+        RunRecord run = finish(startRun(preview));
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
+        assertThat(agent.changes).containsExactly("svc -d host-1");
+        assertThat(mark(1).orElseThrow().stopped()).isTrue();
+    }
+
+    @Test
     public void an_answer_after_the_timeout_proves_nothing() throws Exception {
         for (String activate : List.of("HANGUP", "RELOAD", "STOP_START")) {
             agent.runningForHours("host-1");
@@ -589,6 +658,59 @@ public class RolloutServiceTest {
         String yaml = resume(id);
 
         assertThat(yaml).contains("- start: api-1").contains("- update: api-2").doesNotContain("- update: api-1").contains(commit);
+    }
+
+    @Test
+    public void a_start_of_a_service_that_was_down_before_the_run_is_not_lost_either() throws Exception {
+        agent.stopped("host-1");
+        agent.checks.put("host-1", configChange("api"));
+        agent.checks.put("host-2", configChange("api"));
+        String id = startRun(preview(HEAD + "steps:\n  - update: api-1\n  - pause: wait\n  - start: api-1\n  - update: api-2\n"));
+        await(id, it -> it.getStatus() == RunStatus.PAUSED);
+        service.stopRun(new RolloutRunIdRequest(id));
+        finish(id);
+        assertThat(mark(1).orElseThrow().stopped()).isFalse();
+
+        agent.unreachable.add("host-1");
+        String yaml = resume(id);
+        agent.unreachable.clear();
+
+        assertThat(yaml).contains("- start: api-1").contains("- update: api-2");
+        assertThat(run(yaml).getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(agent.isRunning("host-1")).isTrue();
+        assertThat(marks.all()).isEmpty();
+    }
+
+    @Test
+    public void signals_sent_again_do_not_add_watchers() {
+        List<Runnable> watchers = new ArrayList<>();
+        ManualChanges  changes  = new ManualChanges(gate, marks, agent, clock, watchers::add);
+        agent.reloading.add("host-1");
+        marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
+        Runnable hangup = () -> agent.signal(address(1), ServiceActionType.HANGUP);
+
+        changes.signal(address(1), ServiceActionType.HANGUP, hangup);
+        changes.signal(address(1), ServiceActionType.HANGUP, hangup);
+        assertThat(watchers).hasSize(1);
+
+        // a push since: the old watch is of no use
+        marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
+        changes.signal(address(1), ServiceActionType.HANGUP, hangup);
+        assertThat(watchers).hasSize(2);
+        long before = clock.now();
+        watchers.get(0).run();
+        assertThat(clock.now()).as("ends at once").isEqualTo(before);
+
+        agent.reloading.clear();
+        changes.signal(address(1), ServiceActionType.HANGUP, hangup);
+        assertThat(watchers).hasSize(2);
+        watchers.get(1).run();
+        assertThat(marks.all()).isEmpty();
+
+        // nothing is left behind: the next mark is watched again
+        marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
+        changes.signal(address(1), ServiceActionType.HANGUP, hangup);
+        assertThat(watchers).hasSize(3);
     }
 
     @Test

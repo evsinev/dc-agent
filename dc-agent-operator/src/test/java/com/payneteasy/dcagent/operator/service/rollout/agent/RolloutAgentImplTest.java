@@ -74,5 +74,10 @@ public class RolloutAgentImplTest {
         failure = new IllegalStateException("Cannot send task to http://a", new IllegalArgumentException("invalid header value: Bearer CP-TOKEN"));
 
         assertThat(refused()).hasMessageContaining("invalid header value: Bearer ***").hasMessageNotContaining("CP-TOKEN");
+        // the log prints causes too
+        assertThat(refused()).hasNoCause();
+
+        failure = new IllegalStateException("connection refused");
+        assertThat(refused()).hasCause(failure);
     }
 }

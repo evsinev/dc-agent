@@ -67,6 +67,17 @@ public class ServiceMarkStore {
         }
     }
 
+    /** The announced change was not made. @param aBefore the mark as it was, {@code null} — there was none */
+    public synchronized void restore(ServiceKey aKey, ServiceMark aBefore) {
+        if (aBefore == null) {
+            clear(aKey);
+            return;
+        }
+        Map<ServiceKey, ServiceMark> changed = new LinkedHashMap<>(load());
+        changed.put(aKey, aBefore);
+        save(changed);
+    }
+
     /** Clears only if nobody has written the mark since it was read. */
     public synchronized void clearIfSame(ServiceMark aMark) {
         if (aMark.equals(load().get(aMark.key()))) {

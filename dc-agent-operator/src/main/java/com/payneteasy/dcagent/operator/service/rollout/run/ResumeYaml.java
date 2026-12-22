@@ -85,10 +85,11 @@ public class ResumeYaml {
 
     private static void complete(String aApp, Service aService, RolloutDefinition aDefinition, List<RolloutStep> aSteps) {
         ServiceMark mark      = aService.mark();
-        // an agent that does not answer now: the mark is the best that is known, and a start must not be lost
-        boolean     isStopped = aService.state() == ServiceRunState.STOPPED || aService.state() == ServiceRunState.UNKNOWN && mark.stopped();
         int         start     = indexOf(aSteps, aApp, RolloutStepType.START);
         int         update    = indexOf(aSteps, aApp, RolloutStepType.UPDATE);
+        // an agent that does not answer now: a start must not be lost, and one too many does nothing
+        boolean     isStopped = aService.state() == ServiceRunState.STOPPED
+                || aService.state() == ServiceRunState.UNKNOWN && (mark.stopped() || start >= 0);
 
         if (!isStopped) {
             // it runs already, a start would do nothing; an update brings what is pending

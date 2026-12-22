@@ -19,6 +19,8 @@ import com.payneteasy.dcagent.operator.service.rollout.resolve.AppTarget;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.HostLookup;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceAddress;
 
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.util.Objects;
 import java.util.function.Function;
 
@@ -48,17 +50,20 @@ public class RolloutAgentImpl implements IRolloutAgent {
     }
 
     private String send(AppTarget aTarget, TaskType aType) {
-        SendTaskResult result = call(aTarget.address(), agent -> sendTaskService.sendTask(SendTaskParam.builder()
-                .taskName     ( aTarget.taskName()        )
-                .agentBaseUrl ( agent.getUrl()            )
-                .taskBytes    ( aTarget.archive().bytes() )
-                .taskType     ( aType                     )
-                .accessToken  ( agent.getToken()          )
-                .build()));
-        if (result.getStatusCode() != 200) {
-            throw new RolloutAgentException(aTarget.host() + " answered " + result.getStatusCode() + " to " + aType + ": " + shorten(result.getText()));
-        }
-        return result.getText();
+        return call(aTarget.address(), agent -> {
+            SendTaskResult result = sendTaskService.sendTask(SendTaskParam.builder()
+                    .taskName     ( aTarget.taskName()        )
+                    .agentBaseUrl ( agent.getUrl()            )
+                    .taskBytes    ( aTarget.archive().bytes() )
+                    .taskType     ( aType                     )
+                    .accessToken  ( agent.getToken()          )
+                    .build());
+            if (result.getStatusCode() != 200) {
+                throw new RolloutAgentException(aTarget.host() + " answered " + result.getStatusCode() + " to " + aType + ": "
+                        + shorten(withoutTokens(result.getText(), agent)));
+            }
+            return result.getText();
+        });
     }
 
     @Override
@@ -99,9 +104,14 @@ public class RolloutAgentImpl implements IRolloutAgent {
         }
         try {
             return aCall.apply(agent);
+        } catch (RolloutAgentException e) {
+            throw e;
         } catch (RuntimeException e) {
-            String cause = e.getCause() == null ? "" : " (" + e.getCause().getMessage() + ")";
-            throw new RolloutAgentException(aService.host() + ": " + shorten(withoutTokens(e.getMessage() + cause, agent)), e);
+            String cause   = e.getCause() == null ? "" : " (" + e.getCause().getMessage() + ")";
+            String message = aService.host() + ": " + shorten(withoutTokens(e.getMessage() + cause, agent));
+            // the cause gets into the log with its own message
+            String trace   = stackTrace(e);
+            throw trace.equals(withoutTokens(trace, agent)) ? new RolloutAgentException(message, e) : new RolloutAgentException(message);
         }
     }
 
@@ -113,9 +123,15 @@ public class RolloutAgentImpl implements IRolloutAgent {
         }
     }
 
+    private static String stackTrace(Throwable aError) {
+        StringWriter text = new StringWriter();
+        aError.printStackTrace(new PrintWriter(text));
+        return text.toString();
+    }
+
     /** An HTTP client may quote a header it does not like. */
     private static String withoutTokens(String aText, TAgentHost aAgent) {
-        String text = aText;
+        String text = aText == null ? "" : aText;
         for (String token : new String[]{aAgent.getToken(), aAgent.getCpToken(), aAgent.getAppStatusToken()}) {
             if (token != null && !token.isBlank()) {
                 text = text.replace(token, "***").replace(token.strip(), "***");

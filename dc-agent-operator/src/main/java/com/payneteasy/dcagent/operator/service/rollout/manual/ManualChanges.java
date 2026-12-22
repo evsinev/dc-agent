@@ -10,6 +10,7 @@ import com.payneteasy.dcagent.operator.service.rollout.agent.RolloutAgentExcepti
 import com.payneteasy.dcagent.operator.service.rollout.agent.RolloutClock;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceSnapshot;
 import com.payneteasy.dcagent.operator.service.rollout.mark.PendingType;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceKey;
 import com.payneteasy.dcagent.operator.service.rollout.mark.ServiceMark;
 import com.payneteasy.dcagent.operator.service.rollout.mark.ServiceMarkStore;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.AppTarget;
@@ -17,7 +18,9 @@ import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceAddress;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
 
@@ -37,6 +40,8 @@ public class ManualChanges {
     private final IRolloutAgent    agent;
     private final RolloutClock     clock;
     private final Executor         watchers;
+
+    private final Map<ServiceKey, Watch> watches = new HashMap<>();
 
     /** @param aWatchers runs what waits for a signalled service */
     public ManualChanges(OperatorGate aGate, ServiceMarkStore aMarks, IRolloutAgent aAgent, RolloutClock aClock, Executor aWatchers) {
@@ -105,23 +110,77 @@ public class ManualChanges {
         }
     }
 
+    /** One watch per service: a signal sent again only prolongs it. */
     private void watch(ServiceAddress aService, ServiceMark aMark, ServiceSnapshot aBefore) {
-        watchers.execute(() -> {
-            try {
-                long deadline = clock.now() + WATCH_FOR_MS;
-                while (clock.now() < deadline) {
-                    clock.sleep(POLL_MS);
-                    ServiceSnapshot now = view(aService);
-                    if (now != null && now.isUp() && !(aBefore.pid() > 0 && now.process().equals(aBefore.process()))) {
-                        // unless a push or a rollout has written it since
-                        marks.clearIfSame(aMark);
-                        return;
-                    }
-                }
-                LOG.info("{} has no new process after the signal, its mark stays", aService.label());
-            } catch (RuntimeException e) {
-                LOG.error("Cannot follow {} after the signal", aService.label(), e);
+        Watch watch = new Watch(aService, aMark, aBefore);
+        synchronized (watches) {
+            Watch current = watches.get(aService.key());
+            if (current != null && current.mark.equals(aMark)) {
+                current.deadline = clock.now() + WATCH_FOR_MS;
+                return;
             }
-        });
+            // the one of an older mark sees that it is replaced and ends
+            watch.deadline = clock.now() + WATCH_FOR_MS;
+            watches.put(aService.key(), watch);
+        }
+        try {
+            watchers.execute(() -> follow(watch));
+        } catch (RuntimeException e) {
+            LOG.error("Cannot follow {} after the signal, its mark stays", aService.label(), e);
+            end(watch);
+        }
+    }
+
+    private void follow(Watch aWatch) {
+        try {
+            while (isWanted(aWatch)) {
+                clock.sleep(POLL_MS);
+                ServiceSnapshot now = view(aWatch.service);
+                if (now != null && now.isUp() && !(aWatch.before.pid() > 0 && now.process().equals(aWatch.before.process()))) {
+                    // unless a push or a rollout has written it since
+                    marks.clearIfSame(aWatch.mark);
+                    return;
+                }
+            }
+        } catch (RuntimeException e) {
+            LOG.error("Cannot follow {} after the signal", aWatch.service.label(), e);
+        } finally {
+            end(aWatch);
+        }
+    }
+
+    private boolean isWanted(Watch aWatch) {
+        synchronized (watches) {
+            if (watches.get(aWatch.service.key()) != aWatch) {
+                return false;
+            }
+            if (clock.now() < aWatch.deadline) {
+                return true;
+            }
+            // under the same lock: a signal that comes now starts a new watch
+            watches.remove(aWatch.service.key());
+        }
+        LOG.info("{} has no new process after the signal, its mark stays", aWatch.service.label());
+        return false;
+    }
+
+    private void end(Watch aWatch) {
+        synchronized (watches) {
+            watches.remove(aWatch.service.key(), aWatch);
+        }
+    }
+
+    /** {@code deadline} is guarded by {@link #watches}. */
+    private static final class Watch {
+        private final ServiceAddress  service;
+        private final ServiceMark     mark;
+        private final ServiceSnapshot before;
+        private long                  deadline;
+
+        private Watch(ServiceAddress aService, ServiceMark aMark, ServiceSnapshot aBefore) {
+            service = aService;
+            mark    = aMark;
+            before  = aBefore;
+        }
     }
 }

@@ -1,5 +1,8 @@
 package com.payneteasy.dcagent.operator.service.rollout.preview;
 
+import com.payneteasy.dcagent.operator.service.rollout.resolve.AppTarget;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.TaskArchive;
+
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -10,18 +13,34 @@ public class PreviewCache {
 
     public static final long TTL_MS = 30 * 60_000L;
 
-    private static final int MAX = 20;
+    private static final int  MAX       = 20;
+    private static final long MAX_BYTES = 256L * 1024 * 1024;
 
     private final Map<String, RolloutPreview> previews = new LinkedHashMap<>();
+    private final long                        maxBytes;
+
+    public PreviewCache() {
+        this(MAX_BYTES);
+    }
+
+    PreviewCache(long aMaxBytes) {
+        maxBytes = aMaxBytes;
+    }
 
     public synchronized void put(RolloutPreview aPreview, long aNow) {
         removeOld(aNow);
         previews.put(aPreview.previewId(), aPreview);
-        Iterator<String> oldest = previews.keySet().iterator();
-        while (previews.size() > MAX) {
-            oldest.next();
+        long                     bytes  = previews.values().stream().mapToLong(PreviewCache::size).sum();
+        Iterator<RolloutPreview> oldest = previews.values().iterator();
+        while (previews.size() > MAX || bytes > maxBytes && previews.size() > 1) {
+            bytes -= size(oldest.next());
             oldest.remove();
         }
+    }
+
+    /** Apps of one task share its archive. */
+    private static long size(RolloutPreview aPreview) {
+        return aPreview.targets().stream().map(AppTarget::archive).distinct().mapToLong(TaskArchive::size).sum();
     }
 
     public synchronized Optional<RolloutPreview> find(String aPreviewId, long aNow) {

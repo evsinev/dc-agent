@@ -63,6 +63,10 @@ public final class TaskArchive {
         return new TaskArchive(aZip.clone(), docker.getName(), configDirs(docker));
     }
 
+    public long size() {
+        return bytes.length;
+    }
+
     private static List<String> configDirs(TDocker aDocker) {
         List<String> dirs = new ArrayList<>();
         if (aDocker.getVolumes() == null) {

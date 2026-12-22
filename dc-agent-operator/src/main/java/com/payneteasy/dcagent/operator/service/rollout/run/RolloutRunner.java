@@ -10,6 +10,7 @@ import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceObserver;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceRunState;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceSnapshot;
 import com.payneteasy.dcagent.operator.service.rollout.mark.PendingType;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceKey;
 import com.payneteasy.dcagent.operator.service.rollout.mark.ServiceMark;
 import com.payneteasy.dcagent.operator.service.rollout.mark.ServiceMarkStore;
 import com.payneteasy.dcagent.operator.service.rollout.plan.PlannedStep;
@@ -180,20 +181,32 @@ class RolloutRunner {
 
     private void stopService(PlannedStep aStep, int aIndex) {
         ServiceAddress service = aStep.target().address();
-        control.checkStop();
-        marks.markStopped(service, aStep.target().appName(), aStep.startLater(), run.runId(), control.now());
-        signal(service, aIndex, ServiceActionType.DOWN);
+        run.progress(aIndex, "svc " + ServiceActionType.DOWN.getOption());
+        announce(aStep, () -> marks.markStopped(service, aStep.target().appName(), aStep.startLater(), run.runId(), control.now()));
+        agent.signal(service, ServiceActionType.DOWN);
         verifier(aIndex).waitStopped(service, aStep.settings());
     }
 
     private void push(PlannedStep aStep, int aIndex, PendingType aPending) {
         AppTarget target = aStep.target();
-        // a check may take a minute: Stop pressed meanwhile must not end in a push
-        control.checkStop();
         run.progress(aIndex, "writing files");
-        marks.markPending(target.address(), target.appName(), aPending, run.runId(), control.now());
+        announce(aStep, () -> marks.markPending(target.address(), target.appName(), aPending, run.runId(), control.now()));
         agent.push(target);
         run.filesWritten(aIndex);
+    }
+
+    /**
+     * The mark goes to the disk before the change. Stop pressed until then, during a long check or
+     * a slow disk, prevents the change, and the mark must not tell of it.
+     */
+    private void announce(PlannedStep aStep, Runnable aMark) {
+        ServiceKey  key    = aStep.target().key();
+        ServiceMark before = marks.find(key).orElse(null);
+        aMark.run();
+        if (control.isStopRequested()) {
+            marks.restore(key, before);
+            throw new RunStoppedException();
+        }
     }
 
     private void signal(ServiceAddress aService, int aIndex, ServiceActionType aAction) {
