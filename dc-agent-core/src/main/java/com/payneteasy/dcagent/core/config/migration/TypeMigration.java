@@ -81,7 +81,7 @@ public class TypeMigration {
             String problem = files.containsKey(name + ".json") && files.containsKey(name + ".yml")
                     ? name + ".json and " + name + ".yml both exist; keep one" : null;
             Set<TaskType> called = aCalled.getOrDefault(name, Set.of());
-            untyped.add(new Untyped(file.getValue(), name, object, withCalls(candidates(name, object), object, called), called, problem));
+            untyped.add(new Untyped(file.getValue(), name, object, withCalls(candidates(name, object), called), called, problem));
         }
         return untyped;
     }
@@ -99,14 +99,12 @@ public class TypeMigration {
         return types;
     }
 
-    /** The one type the command was called as, if its fields allow it; any other disagreement is a choice. */
-    static List<TaskType> withCalls(List<TaskType> aCandidates, JsonObject aObject, Set<TaskType> aCalled) {
-        if (aCalled.size() == 1) {
-            TaskType called = aCalled.iterator().next();
-            if (aCandidates.contains(called) || aCandidates.size() == 1 && called == lookalike(aObject, aCandidates.get(0))) {
-                return List.of(called);
-            }
-        }
+    /**
+     * The log only confirms what the fields say; if they disagree a person chooses, the called types
+     * first. It never decides alone: a log cut off before the "rejected" line shows a call with a
+     * wrong key as a good one.
+     */
+    static List<TaskType> withCalls(List<TaskType> aCandidates, Set<TaskType> aCalled) {
         Set<TaskType> all = new LinkedHashSet<>(aCalled);
         all.addAll(aCandidates);
         return List.copyOf(all);

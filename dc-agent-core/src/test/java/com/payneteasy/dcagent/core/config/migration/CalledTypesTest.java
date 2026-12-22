@@ -69,11 +69,12 @@ public class CalledTypesTest {
     @Test
     public void finished_files_are_read_before_the_current_one_and_links_are_not() throws Exception {
         Path dir = tmp.getRoot().toPath();
-        Files.writeString(dir.resolve("@4000000000000001.s"), called("a", "x", "ZIP_DIRS") + "\n");
+        Files.writeString(dir.resolve("@4000000000000001.s"), called("a", "old", "NODE") + "\n" + called("a", "x", "ZIP_DIRS") + "\n");
         Files.writeString(dir.resolve("state"), called("a", "s", "JAR"));
         Path elsewhere = Files.writeString(dir.resolve("elsewhere"), called("a", "e", "JAR"));
         Files.createSymbolicLink(dir.resolve("@4000000000000002.s"), elsewhere);
 
-        assertThat(read(rejected("a", "x", "ZIP_DIRS", "wrong key"), called("a", "y", "JAR"))).isEqualTo(Map.of("y", Set.of(TaskType.JAR)));
+        assertThat(read(rejected("a", "x", "ZIP_DIRS", "wrong key"), called("a", "y", "JAR")))
+                .isEqualTo(Map.of("old", Set.of(TaskType.NODE), "y", Set.of(TaskType.JAR)));
     }
 }

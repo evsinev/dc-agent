@@ -18,7 +18,7 @@ import java.util.Set;
 
 /**
  * {@code add-types [--write] [--type <command>=<TYPE>]... [--logs <dir>]}: the missing {@code type} of old
- * configs, by the calls in the agent's log if it has them, else by the fields.
+ * configs, by their fields; the calls in the agent's log confirm it or make it a question.
  * Without {@code --write} it only reports. With it, a config that can be of several types is shown
  * without its keys and the type is asked for on stdin; an empty line (or no stdin) skips the config.
  * Each result is checked as the agent would check it, and only one that passes is written.
@@ -108,7 +108,7 @@ final class AddTypesCommand {
         }
         TaskType type = chooseType(aConfig, aOptions);
         if (type == null) {
-            return skip(aConfig, "can be " + aConfig.candidates() + "; --write asks, or give --type " + aConfig.name() + "=<TYPE>");
+            return skip(aConfig, "can be " + aConfig.candidates() + inLog(aConfig) + "; --write asks, or give --type " + aConfig.name() + "=<TYPE>");
         }
         JsonObject   typed    = TypeMigration.withType(aConfig.original(), type);
         // plaintext keys are fine here: the agent hashes them at its first start
@@ -144,6 +144,10 @@ final class AddTypesCommand {
         return aConfig.source().getFileName().toString();
     }
 
+    private static String inLog(TypeMigration.Untyped aConfig) {
+        return aConfig.called().isEmpty() ? "" : " (in the log: " + aConfig.called() + ")";
+    }
+
     private static String assumed(TypeMigration.Untyped aConfig, TaskType aType, Options aOptions) {
         if (aConfig.called().equals(Set.of(aType))) {
             return " (called so in the log)";
@@ -159,7 +163,7 @@ final class AddTypesCommand {
         out.println();
         out.println("--- " + fileName(aConfig));
         out.print(TypeMigration.describe(aConfig.original()));
-        out.println("The type is the URL this command is called by" + (aConfig.called().isEmpty() ? "" : " (in the log: " + aConfig.called() + ")") + ":");
+        out.println("The type is the URL this command is called by" + inLog(aConfig) + ":");
         for (int i = 0; i < candidates.size(); i++) {
             out.println("  " + (i + 1) + ") " + candidates.get(i) + "  " + url(candidates.get(i), aConfig.name()));
         }

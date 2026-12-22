@@ -94,16 +94,15 @@ public class TypeMigrationTest {
     }
 
     @Test
-    public void one_called_type_decides_and_a_disagreement_is_a_choice() {
-        JsonObject onlyDir = json("{\"dir\":\"/opt/x\"}");
+    public void the_log_confirms_the_type_or_makes_it_a_choice() {
         List<TaskType> archive = List.of(TaskType.ZIP_ARCHIVE);
+        List<TaskType> either  = List.of(TaskType.FETCH_URL, TaskType.SAVE_ARTIFACT);
 
-        assertThat(TypeMigration.withCalls(archive, onlyDir, java.util.Set.of())).isEqualTo(archive);
-        assertThat(TypeMigration.withCalls(archive, onlyDir, java.util.Set.of(TaskType.ZIP_DIRS))).containsExactly(TaskType.ZIP_DIRS);
-        assertThat(TypeMigration.withCalls(List.of(TaskType.JAR, TaskType.WAR), json("{\"a\":1}"), java.util.Set.of(TaskType.WAR))).containsExactly(TaskType.WAR);
-        assertThat(TypeMigration.withCalls(archive, onlyDir, java.util.Set.of(TaskType.SAVE_ARTIFACT))).containsExactly(TaskType.SAVE_ARTIFACT, TaskType.ZIP_ARCHIVE);
-        assertThat(TypeMigration.withCalls(archive, onlyDir, java.util.EnumSet.of(TaskType.ZIP_ARCHIVE, TaskType.ZIP_DIRS)))
-                .containsExactlyInAnyOrder(TaskType.ZIP_ARCHIVE, TaskType.ZIP_DIRS);
+        assertThat(TypeMigration.withCalls(archive, java.util.Set.of())).isEqualTo(archive);
+        assertThat(TypeMigration.withCalls(archive, java.util.Set.of(TaskType.ZIP_ARCHIVE))).isEqualTo(archive);
+        assertThat(TypeMigration.withCalls(archive, java.util.Set.of(TaskType.ZIP_DIRS))).containsExactly(TaskType.ZIP_DIRS, TaskType.ZIP_ARCHIVE);
+        assertThat(TypeMigration.withCalls(either, java.util.Set.of(TaskType.FETCH_URL))).isEqualTo(either);
+        assertThat(TypeMigration.withCalls(either, java.util.Set.of(TaskType.SAVE_ARTIFACT))).containsExactly(TaskType.SAVE_ARTIFACT, TaskType.FETCH_URL);
     }
 
     @Test

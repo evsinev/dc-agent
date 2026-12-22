@@ -144,13 +144,23 @@ public class AddTypesCommandTest {
     }
 
     @Test
-    public void the_calls_in_the_log_win_over_the_assumed_type() throws Exception {
+    public void the_log_confirms_a_type_or_asks_about_it() throws Exception {
+        config("site.json", "{\"dir\":\"/opt/site\"," + KEYS + "}");
         config("dirs.json", "{\"dir\":\"/opt/dirs\"," + KEYS + "}");
-        Files.writeString(logs.resolve("current"), "2026.12.01 10:00:00.000 [qtp1-20] WARN  c.p.d.j.CommandAuth  - "
-                + "Command dirs has no type in its config, expected ZIP_DIRS; add \"type\": \"ZIP_DIRS\"\n");
+        Files.writeString(logs.resolve("current"), noType("site", "ZIP_ARCHIVE") + noType("dirs", "ZIP_DIRS"));
 
-        assertThat(run("", "--write")).contains("WROTE dirs.json: type ZIP_DIRS (called so in the log)");
+        assertThat(run("")).contains("WOULD WRITE site.json: type ZIP_ARCHIVE (called so in the log)",
+                "SKIP dirs.json: can be [ZIP_DIRS, ZIP_ARCHIVE] (in the log: [ZIP_DIRS])");
+        assertThat(run("", "--write")).contains("SKIP dirs.json");
+        assertThat(Files.readString(dir.resolve("dirs.json"))).doesNotContain("type");
+
+        run("1\n", "--write");
         assertThat(type("dirs.json")).isEqualTo("ZIP_DIRS");
+    }
+
+    private static String noType(String aName, String aType) {
+        return "2026.12.01 10:00:00.000 [qtp1-20] WARN  nt.jetty.CommandAuth - Command " + aName
+                + " has no type in its config, expected " + aType + "; add \"type\": \"" + aType + "\"\n";
     }
 
     @Test
@@ -164,8 +174,8 @@ public class AddTypesCommandTest {
 
     @Test
     public void a_config_edited_while_the_question_was_open_is_not_overwritten() throws Exception {
-        String edited = "dir: /opt/app\nunknown: 2\n";
-        config("app.yml", "dir: /opt/app\nunknown: 1\n");
+        String edited = "dir: /opt/app\nunknown: 2\napiKeys:\n  " + KEY + ": the-owner\n";
+        config("app.yml", "dir: /opt/app\nunknown: 1\napiKeys:\n  " + KEY + ": the-owner\n");
         BufferedReader answerAfterEdit = new BufferedReader(new StringReader("")) {
             @Override
             public String readLine() throws java.io.IOException {
@@ -178,7 +188,7 @@ public class AddTypesCommandTest {
         exit = new AddTypesCommand(validator(), answerAfterEdit, new PrintStream(out, true, UTF_8))
                 .run(dir, AddTypesCommand.Options.parse(new String[]{"add-types", "--write"}));
 
-        assertThat(out.toString(UTF_8)).contains("SKIP app.yml");
+        assertThat(out.toString(UTF_8)).contains("SKIP app.yml: changed meanwhile");
         assertThat(exit).isEqualTo(1);
         assertThat(dir.resolve("app.yml")).hasContent(edited);
         assertThat(dir.resolve("app.json")).doesNotExist();

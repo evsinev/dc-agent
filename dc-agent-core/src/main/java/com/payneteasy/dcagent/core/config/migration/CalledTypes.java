@@ -44,8 +44,21 @@ public final class CalledTypes {
 
     /** By command name; empty for a directory without such a log. */
     public static Map<String, Set<TaskType>> read(Path aLogDir) throws IOException {
+        for (int attempt = 1; ; attempt++) {
+            List<Path>                 files = logFiles(aLogDir);
+            Map<String, Set<TaskType>> types = read(files);
+            if (files.equals(logFiles(aLogDir))) {
+                return types;
+            }
+            if (attempt == 3) { // rotated while it was read: a file may have been missed
+                throw new IOException("The log keeps rotating");
+            }
+        }
+    }
+
+    private static Map<String, Set<TaskType>> read(List<Path> aFiles) throws IOException {
         CalledTypes calls = new CalledTypes();
-        for (Path file : logFiles(aLogDir)) {
+        for (Path file : aFiles) {
             try (BufferedReader reader = Files.newBufferedReader(file, ISO_8859_1)) {
                 for (String line = reader.readLine(); line != null; line = reader.readLine()) {
                     calls.add(line);
