@@ -54,8 +54,12 @@ public class TypeMigration {
     public record Typed(Untyped config, TaskType type, JsonObject typed) {
 
         public String report() {
-            String why = config.called().contains(type) ? " (called so in the log)"
-                    : isAssumed(config.original(), type) ? " (assumed from its fields; if it is called by another URL, correct it)" : "";
+            String why = "";
+            if (config.called().contains(type)) {
+                why = " (called so in the log)";
+            } else if (isAssumed(config.original(), type)) {
+                why = " (assumed from its fields; if it is called by another URL, correct it)";
+            }
             return config.source().getFileName() + ": type " + type + " added" + why;
         }
     }

@@ -81,17 +81,6 @@ public class StartupConfigCheckTest {
     }
 
     @Test
-    public void a_missing_type_is_a_problem_where_the_sandboxed_agent_cannot_write_it() throws Exception {
-        Path dir = configDir();
-        Files.writeString(dir.resolve("site.json"), "{\"apiKeys\":{},\"dir\":\"/opt/site\"}");
-        var types = new com.payneteasy.dcagent.core.config.migration.TypeMigration().planStart(dir, java.util.Map.of());
-
-        assertThat(DcAgentApplication.sandboxTypeProblems(types, false)).isEmpty();
-        assertThat(DcAgentApplication.sandboxTypeProblems(types, true)).singleElement().asString()
-                .isEqualTo("site.json: no \"type\", and the sandboxed agent cannot write it; run add-types --write");
-    }
-
-    @Test
     public void check_config_refuses_plaintext_keys_where_the_sandboxed_agent_cannot_hash_them() throws Exception {
         Path dir = configDir();
         Files.writeString(dir.resolve("site.json"), GOOD);
@@ -111,7 +100,9 @@ public class StartupConfigCheckTest {
         Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"));
         DcAgentApplication app = new DcAgentApplication();
         try {
-            assertThatThrownBy(() -> app.start(config(), dir.toFile()))
+            File           configs = dir.toFile();
+            IStartupConfig config  = config();
+            assertThatThrownBy(() -> app.start(config, configs))
                     .isInstanceOf(IllegalStateException.class).hasMessageContaining("site.json: no \"type\", and the agent cannot write it, run add-types --write");
             assertThat(Files.readString(dir.resolve("site.json"))).isEqualTo(untyped);
         } finally {
@@ -127,7 +118,10 @@ public class StartupConfigCheckTest {
         Files.writeString(dir.resolve("site.json"), untyped);
         Files.writeString(dir.resolve("both.json"), "{\"apiKeys\":{\"k\":\"ci\"},\"warFilename\":\"/opt/a.war\",\"jarFilename\":\"/opt/a.jar\"}");
 
-        assertThatThrownBy(() -> new DcAgentApplication().start(config(), dir.toFile()))
+        DcAgentApplication app     = new DcAgentApplication();
+        IStartupConfig     config  = config();
+        File               configs = dir.toFile();
+        assertThatThrownBy(() -> app.start(config, configs))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageStartingWith("Refusing to start: 1 problem(s)")
                 .hasMessageContaining("both.json: no \"type\"");

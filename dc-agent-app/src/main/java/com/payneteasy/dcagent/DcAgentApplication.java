@@ -2,7 +2,6 @@ package com.payneteasy.dcagent;
 
 import com.payneteasy.dcagent.core.modules.docker.runtime.ContainerRuntime;
 import com.google.gson.Gson;
-import com.google.gson.JsonObject;
 import com.payneteasy.apiservlet.GsonJettyContextHandler;
 import com.payneteasy.jetty.util.appstatus.AppStatusInfo;
 import com.payneteasy.jetty.util.appstatus.AppStatusServlet;
@@ -18,10 +17,7 @@ import com.payneteasy.dcagent.metrics.SystemInfoCollector;
 import com.payneteasy.dcagent.core.config.service.IConfigService;
 import com.payneteasy.dcagent.core.config.service.impl.ConfigServiceImpl;
 import com.payneteasy.dcagent.core.config.migration.ApiKeyMigration;
-import com.payneteasy.dcagent.core.config.migration.CalledTypes;
 import com.payneteasy.dcagent.core.config.migration.KeysMigration;
-import com.payneteasy.dcagent.core.config.migration.TypeMigration;
-import com.payneteasy.dcagent.core.config.model.TaskType;
 import com.payneteasy.dcagent.core.config.validation.ApiKeyHash;
 import com.payneteasy.dcagent.core.config.validation.CommandConfigValidator;
 import com.payneteasy.dcagent.core.config.validation.CommandPathPolicy;
@@ -60,7 +56,6 @@ import java.io.PrintStream;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
-import java.util.Map;
 
 public class DcAgentApplication {
 
@@ -75,6 +70,8 @@ public class DcAgentApplication {
     static final String CONFIG_DIR_VARIABLE = "CONFIG_DIR";
     static final String CHECK_CONFIG        = "check-config";
     static final String HASH_KEY            = "hash-key";
+    private static final String CANNOT_HASH = " — the sandboxed agent cannot rewrite its configs: hash the keys first"
+            + " (start the agent once outside the sandbox, or " + HASH_KEY + ")";
     static final String MIGRATE_KEYS        = "migrate-keys";
     static final String FETCH_JWKS          = "fetch-jwks";
 
@@ -361,8 +358,7 @@ public class DcAgentApplication {
         if (problems.isEmpty()) {
             try {
                 for (ApiKeyMigration.Change change : new ApiKeyMigration().plan(aConfigDir)) {
-                    problems.add(change.report() + " — the sandboxed agent cannot rewrite its configs: hash the keys first"
-                            + " (start the agent once outside the sandbox, or " + HASH_KEY + ")");
+                    problems.add(change.report() + CANNOT_HASH);
                 }
             } catch (java.io.IOException | RuntimeException e) {
                 problems.add("the key migration cannot be planned (" + e.getClass().getSimpleName() + ")");
@@ -376,46 +372,18 @@ public class DcAgentApplication {
     static int checkConfig(IStartupConfig aConfig, Path aConfigDir, PrintStream aOut, boolean aSandboxed) {
         CommandConfigValidator validator = commandConfigValidator(aConfig, aConfigDir);
         List<String>           warnings  = new java.util.ArrayList<>();
-        Map<Path, TypeMigration.Typed> types = startTypes(aConfigDir);
+        StartTypes             types     = StartTypes.plan(aConfigDir, AddTypesCommand.Options.DEFAULT_LOGS);
         List<String>           problems  = new ConfigDirAudit(validator, keysDir(aConfigDir), java.time.Clock.systemUTC())
-                .audit(aConfigDir, ConfigCheckMode.PRE_MIGRATION, warnings, typedConfigs(types));
+                .audit(aConfigDir, ConfigCheckMode.PRE_MIGRATION, warnings, types.configs());
         List<String>           planned   = new java.util.ArrayList<>();
         if (problems.isEmpty()) {
-            // the start-up migration in memory, then the strict check of its result — nothing is written
-            try {
-                ApiKeyMigration              migration = new ApiKeyMigration();
-                List<ApiKeyMigration.Change> changes   = migration.plan(aConfigDir, typedConfigs(types));
-                problems.addAll(typeProblems(types));
-                problems.addAll(sandboxTypeProblems(types, aSandboxed));
-                problems.addAll(migration.problems(changes));
-                types.values().forEach(type -> planned.add(type.report()));
-                for (ApiKeyMigration.Change change : changes) {
-                    planned.add(change.report());
-                    if (aSandboxed) {
-                        problems.add(change.report() + " — the sandboxed agent cannot rewrite its configs: hash the keys first"
-                                + " (start the agent once outside the sandbox, or " + HASH_KEY + ")");
-                    }
-                    for (String problem : validator.validate(change.name(), change.migrated(), ConfigCheckMode.STRICT)) {
-                        problems.add(change.name() + ".json (after hashing): " + problem);
-                    }
-                }
-            } catch (java.io.IOException | RuntimeException e) {
-                problems.add("the migration cannot be planned (" + e.getClass().getSimpleName() + ")");
-            }
+            problems.addAll(planMigration(validator, aConfigDir, types, aSandboxed, planned));
         }
         if (problems.isEmpty()) {
             for (String change : planned) {
                 aOut.println("At start the agent will rewrite " + change);
             }
-            try {
-                String stale = com.payneteasy.dcagent.systemd.SystemdUnitCommand.staleWarning(aConfig, aConfigDir, version(),
-                        c -> sandboxProblems(c, aConfigDir), c -> sandboxPathPolicy(c, aConfigDir));
-                if (stale != null) {
-                    warnings.add(stale);
-                }
-            } catch (RuntimeException e) {
-                warnings.add("the systemd drop-in cannot be checked (" + e.getClass().getSimpleName() + ")");
-            }
+            warnings.addAll(dropInWarnings(aConfig, aConfigDir));
         }
         for (String warning : warnings) {
             aOut.println("Warning: " + warning);
@@ -429,6 +397,43 @@ public class DcAgentApplication {
             aOut.println("  - " + problem);
         }
         return 1;
+    }
+
+    /** The start-up migration in memory, then the strict check of its result; nothing is written. */
+    private static List<String> planMigration(CommandConfigValidator aValidator, Path aConfigDir, StartTypes aTypes,
+                                              boolean aSandboxed, List<String> aPlanned) {
+        List<String> problems = aTypes.problems();
+        if (aSandboxed) {
+            problems.addAll(aTypes.sandboxProblems());
+        }
+        aPlanned.addAll(aTypes.reports());
+        try {
+            ApiKeyMigration              migration = new ApiKeyMigration();
+            List<ApiKeyMigration.Change> changes   = migration.plan(aConfigDir, aTypes.configs());
+            problems.addAll(migration.problems(changes));
+            for (ApiKeyMigration.Change change : changes) {
+                aPlanned.add(change.report());
+                if (aSandboxed) {
+                    problems.add(change.report() + CANNOT_HASH);
+                }
+                for (String problem : aValidator.validate(change.name(), change.migrated(), ConfigCheckMode.STRICT)) {
+                    problems.add(change.name() + ".json (after hashing): " + problem);
+                }
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            problems.add("the migration cannot be planned (" + e.getClass().getSimpleName() + ")");
+        }
+        return problems;
+    }
+
+    private static List<String> dropInWarnings(IStartupConfig aConfig, Path aConfigDir) {
+        try {
+            String stale = com.payneteasy.dcagent.systemd.SystemdUnitCommand.staleWarning(aConfig, aConfigDir, version(),
+                    c -> sandboxProblems(c, aConfigDir), c -> sandboxPathPolicy(c, aConfigDir));
+            return stale == null ? List.of() : List.of(stale);
+        } catch (RuntimeException e) {
+            return List.of("the systemd drop-in cannot be checked (" + e.getClass().getSimpleName() + ")");
+        }
     }
 
     private static CommandConfigValidator commandConfigValidator(IStartupConfig aConfig, Path aConfigDir) {
@@ -755,15 +760,15 @@ public class DcAgentApplication {
      */
     private void prepareConfigDir(Path aConfigDir, CommandConfigValidator aValidator) throws java.io.IOException {
         ConfigDirAudit audit = new ConfigDirAudit(aValidator, keysDir(aConfigDir), java.time.Clock.systemUTC());
-        Map<Path, TypeMigration.Typed> types = startTypes(aConfigDir);
-        refuseOn(audit.audit(aConfigDir, ConfigCheckMode.PRE_MIGRATION, new java.util.ArrayList<>(), typedConfigs(types)), aConfigDir);
+        StartTypes types = StartTypes.plan(aConfigDir, AddTypesCommand.Options.DEFAULT_LOGS);
+        refuseOn(audit.audit(aConfigDir, ConfigCheckMode.PRE_MIGRATION, new java.util.ArrayList<>(), types.configs()), aConfigDir);
         lockConfigDir(aConfigDir);
 
         ApiKeyMigration migration = new ApiKeyMigration();
-        List<String>    problems  = typeProblems(types);
-        problems.addAll(migration.problems(migration.plan(aConfigDir, typedConfigs(types))));
+        List<String>    problems  = types.problems();
+        problems.addAll(migration.problems(migration.plan(aConfigDir, types.configs())));
         refuseOn(problems, aConfigDir); // before the first write
-        addTypes(types, aConfigDir);
+        refuseOn(types.write(), aConfigDir);
         List<ApiKeyMigration.Change> changes = migration.plan(aConfigDir);
         migration.apply(aConfigDir, changes);
         for (ApiKeyMigration.Change change : changes) {
@@ -778,65 +783,6 @@ public class DcAgentApplication {
         refuseOn(audit.audit(aConfigDir, ConfigCheckMode.STRICT, warnings), aConfigDir);
         for (String warning : warnings) {
             LOG.warn("Config: {}", warning);
-        }
-    }
-
-    /** The missing types the agent can add itself; only here and in check-config, never on a request. */
-    private static Map<Path, TypeMigration.Typed> startTypes(Path aConfigDir) {
-        try {
-            TypeMigration migration = new TypeMigration();
-            if (migration.plan(aConfigDir).isEmpty()) {
-                return Map.of(); // the usual start: the log is not read
-            }
-            return migration.planStart(aConfigDir, calledTypes());
-        } catch (java.io.IOException | RuntimeException e) {
-            return Map.of(); // the check that follows reports the directory
-        }
-    }
-
-    private static Map<String, java.util.Set<TaskType>> calledTypes() {
-        try {
-            return CalledTypes.read(AddTypesCommand.Options.DEFAULT_LOGS);
-        } catch (java.io.IOException | RuntimeException e) {
-            LOG.info("Log {} not read ({}): the missing types come from the fields only",
-                    AddTypesCommand.Options.DEFAULT_LOGS, e.getClass().getSimpleName());
-            return Map.of();
-        }
-    }
-
-    private static Map<Path, JsonObject> typedConfigs(Map<Path, TypeMigration.Typed> aTypes) {
-        Map<Path, JsonObject> configs = new java.util.HashMap<>();
-        aTypes.forEach((file, type) -> configs.put(file, type.typed()));
-        return configs;
-    }
-
-    private static List<String> typeProblems(Map<Path, TypeMigration.Typed> aTypes) {
-        List<String> problems = new java.util.ArrayList<>();
-        aTypes.forEach((file, type) -> {
-            String refusal = TypeMigration.refusal(type.config(), type.typed());
-            if (refusal != null) {
-                problems.add(file.getFileName() + ": " + refusal);
-            }
-        });
-        return problems;
-    }
-
-    /** For check-config, which runs outside the sandbox: the start inside it could not write the types. */
-    static List<String> sandboxTypeProblems(Map<Path, TypeMigration.Typed> aTypes, boolean aSandboxed) {
-        return aSandboxed ? aTypes.keySet().stream().map(file -> file.getFileName()
-                + ": no \"type\", and the sandboxed agent cannot write it; run " + AddTypesCommand.NAME + " --write").toList() : List.of();
-    }
-
-    private static void addTypes(Map<Path, TypeMigration.Typed> aTypes, Path aConfigDir) {
-        TypeMigration migration = new TypeMigration();
-        for (TypeMigration.Typed type : aTypes.values()) {
-            try {
-                migration.write(type.config(), type.typed());
-            } catch (java.io.IOException e) { // a sandboxed agent: its configs are read-only
-                refuseOn(List.of(type.config().source().getFileName() + ": no \"type\", and the agent cannot write it, run " + AddTypesCommand.NAME + " --write ("
-                        + e.getClass().getSimpleName() + ")"), aConfigDir);
-            }
-            LOG.warn("Migrated {}", type.report());
         }
     }
 

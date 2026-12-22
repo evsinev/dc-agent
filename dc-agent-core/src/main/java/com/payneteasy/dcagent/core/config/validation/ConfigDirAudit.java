@@ -69,15 +69,9 @@ public class ConfigDirAudit {
             return problems;
         }
 
-        // name -> extensions present, sorted for a stable report
-        Map<String, List<Path>> byName = new TreeMap<>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(aConfigDir)) {
-            for (Path entry : stream) {
-                String fileName = entry.getFileName().toString();
-                if (CommandConfigFile.isConfigFileName(fileName)) {
-                    byName.computeIfAbsent(CommandConfigFile.commandName(fileName), name -> new ArrayList<>()).add(entry);
-                }
-            }
+        Map<String, List<Path>> byName;
+        try {
+            byName = configFiles(aConfigDir);
         } catch (IOException | RuntimeException e) {
             problems.add(CONFIG_DIR + aConfigDir + " cannot be listed (" + e.getClass().getSimpleName() + ")");
             return problems;
@@ -90,29 +84,47 @@ public class ConfigDirAudit {
                 problems.add(name + ".json and " + name + ".yml both exist; keep one");
                 continue;
             }
-            Path file = files.get(0);
-            String fileName = file.getFileName().toString();
-            JsonObject object;
-            try {
-                JsonObject planned = aPlanned.get(file);
-                object = planned == null ? CommandConfigFile.read(file) : planned;
-            } catch (ConfigProblemException e) {
-                problems.addAll(e.getProblems());
-                continue;
-            }
-            List<String> warnings = new ArrayList<>();
-            List<String> invalid  = validator.validate(name, object, aMode, warnings);
-            for (String problem : invalid) {
-                problems.add(fileName + ": " + problem);
-            }
-            if (invalid.isEmpty() && keysDir != null) {
-                checkIssuers(fileName, object, problems, warnings);
-            }
-            for (String warning : warnings) {
-                aWarnings.add(fileName + ": " + warning);
-            }
+            checkConfig(files.get(0), name, aMode, aPlanned, problems, aWarnings);
         }
         return problems;
+    }
+
+    /** name -> its files (more than one: both extensions), sorted for a stable report. */
+    private static Map<String, List<Path>> configFiles(Path aConfigDir) throws IOException {
+        Map<String, List<Path>> byName = new TreeMap<>();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(aConfigDir)) {
+            for (Path entry : stream) {
+                String fileName = entry.getFileName().toString();
+                if (CommandConfigFile.isConfigFileName(fileName)) {
+                    byName.computeIfAbsent(CommandConfigFile.commandName(fileName), name -> new ArrayList<>()).add(entry);
+                }
+            }
+        }
+        return byName;
+    }
+
+    private void checkConfig(Path aFile, String aName, ConfigCheckMode aMode, Map<Path, JsonObject> aPlanned,
+                             List<String> aProblems, List<String> aWarnings) {
+        String fileName = aFile.getFileName().toString();
+        JsonObject object;
+        try {
+            JsonObject planned = aPlanned.get(aFile);
+            object = planned == null ? CommandConfigFile.read(aFile) : planned;
+        } catch (ConfigProblemException e) {
+            aProblems.addAll(e.getProblems());
+            return;
+        }
+        List<String> warnings = new ArrayList<>();
+        List<String> invalid  = validator.validate(aName, object, aMode, warnings);
+        for (String problem : invalid) {
+            aProblems.add(fileName + ": " + problem);
+        }
+        if (invalid.isEmpty() && keysDir != null) {
+            checkIssuers(fileName, object, aProblems, warnings);
+        }
+        for (String warning : warnings) {
+            aWarnings.add(fileName + ": " + warning);
+        }
     }
 
     /** Every issuer file the GITLAB_JWT keys of a valid config name: present and usable; fresh — a warning. */
