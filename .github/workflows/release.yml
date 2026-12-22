@@ -33,7 +33,16 @@ jobs:
         with:
           java-version: '21'
           distribution: temurin
-          cache: maven
+
+      # Restore-only: the complete cache is saved by Java CI on master (maven.yml).
+      - name: Restore Maven cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: maven-${{ runner.os }}-
 
       # Stamp the project version from the pushed tag (GITHUB_REF_NAME is the tag name,
       # e.g. 1.0.9) across the whole reactor - the GitHub Actions equivalent of GitLab's
@@ -95,7 +104,16 @@ jobs:
         with:
           java-version: '21'
           distribution: temurin
-          cache: maven
+
+      # Restore-only: the complete cache is saved by Java CI on master (maven.yml).
+      - name: Restore Maven cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.m2/wrapper
+          key: maven-${{ runner.os }}-${{ hashFiles('**/pom.xml', '.mvn/wrapper/maven-wrapper.properties') }}
+          restore-keys: maven-${{ runner.os }}-
 
       - name: Set version from tag
         run: ./mvnw -B --no-transfer-progress org.codehaus.mojo:versions-maven-plugin:2.25.2:set -DnewVersion="${GITHUB_REF_NAME}" -DgenerateBackupPoms=false
