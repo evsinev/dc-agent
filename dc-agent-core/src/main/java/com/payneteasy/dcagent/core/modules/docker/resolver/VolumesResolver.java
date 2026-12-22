@@ -52,7 +52,7 @@ public class VolumesResolver {
 
         // All config checks before the first change on the file system
         for (int i = 0; i < volumes.size(); i++) {
-            checkOwnerAndMode(volumes.get(i), volumePath(i, volumes.get(i)), aSecurityContext, aLogger);
+            checkOwnerAndMode(volumes.get(i), volumePath(i, volumes.get(i)), aSecurityContext);
             checkSync(volumes.get(i), i);
         }
 
@@ -91,7 +91,7 @@ public class VolumesResolver {
      * owner/mode are declared on every volume type so that Gson keeps them; only
      * directoryOrCreate supports them (the agent creates that directory itself).
      */
-    private void checkOwnerAndMode(DockerVolume aVolume, String aPath, TSecurityContext aSecurityContext, IActionLogger aLogger) {
+    private void checkOwnerAndMode(DockerVolume aVolume, String aPath, TSecurityContext aSecurityContext) {
         Map<String, IVolume> all = aVolume.allVolumes();
         boolean withOwnerOrMode = all.values().stream().anyMatch(volume -> volume.getOwner() != null || volume.getMode() != null);
         if (!withOwnerOrMode) {
@@ -114,10 +114,6 @@ public class VolumesResolver {
         }
 
         ownerResolver.resolve(volume.getOwner(), aSecurityContext, aPath + ".owner");
-
-        if (volume.isReadonly()) {
-            aLogger.info("\u26A0\uFE0F  {}: owner/mode on a readonly volume — the container cannot write there anyway", aPath); // ⚠️
-        }
     }
 
     /**

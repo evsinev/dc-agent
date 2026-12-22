@@ -138,7 +138,7 @@ public class DockerResolverSecurityTest {
     }
 
     @Test
-    public void warns_on_owner_of_readonly_volume() {
+    public void owner_of_a_readonly_volume_is_no_drift() {
         resolve(""
                 + "volumes:\n"
                 + "  - directoryOrCreate:\n"
@@ -146,7 +146,8 @@ public class DockerResolverSecurityTest {
                 + "      readonly: true\n"
                 + "      owner: { user: 1001 }\n");
 
-        assertThat(messages).anyMatch(message -> message.contains("readonly"));
+        // the operator shows any text of a check as a drift
+        assertThat(messages).isEmpty();
     }
 
     @Test
