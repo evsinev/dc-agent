@@ -162,7 +162,7 @@ public class DcAgentApplication {
                 return 1;
             }
         }
-        System.err.println("Usage: " + selfCommand() + " [" + CHECK_CONFIG + " | " + AddTypesCommand.NAME + " [--write] [--type <command>=<TYPE>]…"
+        System.err.println("Usage: " + selfCommand() + " [" + CHECK_CONFIG + " | " + AddTypesCommand.NAME + " [--write] [--type <command>=<TYPE>]… [--logs <dir>]"
                 + " | " + HASH_KEY + " | " + MIGRATE_KEYS + " [--write]"
                 + " | " + FETCH_JWKS + " <issuer-name> [--issuer https://…] | " + com.payneteasy.dcagent.systemd.SystemdUnitCommand.NAME + " […]]");
         System.err.println("  no arguments  run the agent");

@@ -312,7 +312,8 @@ not accept **does not start**. Before replacing the jar on a host:
 
    A missing `"type"` is added by the agent itself (since 1.14.3). Without `--write` it only shows
    the plan; with it, a config that can be of several types is shown without its keys and you choose
-   from a list. A config with nothing but `dir` is taken for `ZIP_ARCHIVE`, one with `jarFilename` for
+   from a list. The calls in the agent's log decide first (`/var/log/dc-agent`, or `--logs <dir>`; agents
+   1.6–1.8 log them), then the fields: a config with nothing but `dir` is taken for `ZIP_ARCHIVE`, one with `jarFilename` for
    `JAR` — the plan marks these as assumed:
 
    ```bash

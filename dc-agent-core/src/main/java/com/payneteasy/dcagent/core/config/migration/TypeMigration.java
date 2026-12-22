@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,8 +39,8 @@ public class TypeMigration {
             "jarFilename", "warFilename", "serviceName", "serviceDir", "serviceLogFile", "serviceStopTimeout", "serviceStartTimeout",
             "waitDuration", "waitConnectTimeout", "waitReadTimeout", "waitTimeout", "maxBytes", "maxEntries", "maxUploadBytes");
 
-    /** A config without a type: the types it can be, or why it cannot be read. */
-    public record Untyped(Path source, String name, JsonObject original, List<TaskType> candidates, String problem) {
+    /** A config without a type: the types it can be (called: what the log says of them), or why it cannot be read. */
+    public record Untyped(Path source, String name, JsonObject original, List<TaskType> candidates, Set<TaskType> called, String problem) {
 
         /** The type, when there is no choice. */
         public TaskType only() {
@@ -47,8 +48,12 @@ public class TypeMigration {
         }
     }
 
-    /** The configs without a type; nothing is written. */
     public List<Untyped> plan(Path aConfigDir) throws IOException {
+        return plan(aConfigDir, Map.of());
+    }
+
+    /** The configs without a type; nothing is written. {@code aCalled} — {@link CalledTypes}. */
+    public List<Untyped> plan(Path aConfigDir, Map<String, Set<TaskType>> aCalled) throws IOException {
         Map<String, Path> files = new TreeMap<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(aConfigDir)) {
             for (Path entry : stream) {
@@ -65,7 +70,7 @@ public class TypeMigration {
             try {
                 object = CommandConfigFile.read(file.getValue());
             } catch (RuntimeException e) {
-                untyped.add(new Untyped(file.getValue(), name, null, List.of(), e.getMessage())); // the reader's messages mask keys
+                untyped.add(new Untyped(file.getValue(), name, null, List.of(), Set.of(), e.getMessage())); // the reader's messages mask keys
                 continue;
             }
             JsonElement type = object.get(TYPE);
@@ -75,7 +80,8 @@ public class TypeMigration {
             // the agent refuses such a pair; a rewritten YAML would replace the JSON
             String problem = files.containsKey(name + ".json") && files.containsKey(name + ".yml")
                     ? name + ".json and " + name + ".yml both exist; keep one" : null;
-            untyped.add(new Untyped(file.getValue(), name, object, candidates(name, object), problem));
+            Set<TaskType> called = aCalled.getOrDefault(name, Set.of());
+            untyped.add(new Untyped(file.getValue(), name, object, withCalls(candidates(name, object), object, called), called, problem));
         }
         return untyped;
     }
@@ -91,6 +97,19 @@ public class TypeMigration {
             types.addAll(byFields(aObject));
         }
         return types;
+    }
+
+    /** The one type the command was called as, if its fields allow it; any other disagreement is a choice. */
+    static List<TaskType> withCalls(List<TaskType> aCandidates, JsonObject aObject, Set<TaskType> aCalled) {
+        if (aCalled.size() == 1) {
+            TaskType called = aCalled.iterator().next();
+            if (aCandidates.contains(called) || aCandidates.size() == 1 && called == lookalike(aObject, aCandidates.get(0))) {
+                return List.of(called);
+            }
+        }
+        Set<TaskType> all = new LinkedHashSet<>(aCalled);
+        all.addAll(aCandidates);
+        return List.copyOf(all);
     }
 
     private static List<TaskType> byFields(JsonObject aObject) {

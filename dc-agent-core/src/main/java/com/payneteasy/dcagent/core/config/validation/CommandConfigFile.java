@@ -68,7 +68,8 @@ public final class CommandConfigFile {
             "jarFilename", "warFilename", "serviceName", "serviceDir", "serviceStopTimeout", "serviceStartTimeout", "serviceLogFile",
             "waitUrl", "waitDuration", "waitConnectTimeout", "waitReadTimeout", "svcCommand", "svstatCommand");
     private static final String  UNKNOWN_FIELD   = "<unknown field>";
-    private static final Pattern FIRST_NAME      = Pattern.compile("^[^.\\[:]*");
+    /** What the strict YAML converter reports of a top-level field; a longer path may be a name with a dot in it. */
+    private static final Pattern YAML_ERROR      = Pattern.compile("(\\w+|top level): (?:duplicate key|a key must be a plain name, got \\w+)");
     private static final Pattern GSON_TAIL       = Pattern.compile("\\$\\.(.*)$");
     /** Deeper YAML is refused before it is walked (JSON: Gson's own nesting limit). */
     static final         int     MAX_YAML_DEPTH  = 64;
@@ -85,9 +86,19 @@ public final class CommandConfigFile {
         return FIELDS.contains(aName);
     }
 
-    private static boolean startsWithKnownField(String aPath) {
-        Matcher first = FIRST_NAME.matcher(aPath);
-        return first.find() && isKnownField(first.group());
+    /**
+     * A path of which only the text is left, where {@code dir.x} is the field "dir.x" and not an "x" in
+     * "dir": the one field itself, or something in one of the three that hold names.
+     */
+    private static String maskText(String aPath) {
+        if (isKnownField(aPath)) {
+            return aPath;
+        }
+        if (aPath.startsWith("reloadHeaders.")) {
+            return "reloadHeaders.<name>";
+        }
+        String masked = maskPath(aPath);
+        return masked.equals(aPath) ? UNKNOWN_FIELD : masked;
     }
 
     /** {@code dc-docker.json} → {@code dc-docker}. */
@@ -169,7 +180,7 @@ public final class CommandConfigFile {
         aReader.beginObject();
         while (aReader.hasNext()) {
             String name = aReader.nextName();
-            String path = aPath.isEmpty() ? name : aPath + "." + name;
+            String path = aPath.isEmpty() ? (isKnownField(name) ? name : UNKNOWN_FIELD) : aPath + "." + name;
             if (!names.add(name)) {
                 throw new ConfigProblemException(maskPath(path) + ": duplicate key");
             }
@@ -266,9 +277,6 @@ public final class CommandConfigFile {
      * array of objects — may hold a key: it is reported as {@code apiKeys.<key>}.
      */
     static String maskPath(String aPath) {
-        if (!startsWithKnownField(aPath)) {
-            return UNKNOWN_FIELD;
-        }
         if (aPath.startsWith(KEYS + ".") || aPath.startsWith(KEYS + "[")) {
             return KEYS + ".<entry>";
         }
@@ -278,8 +286,8 @@ public final class CommandConfigFile {
     /** {@code ... path $.apiKeys.<secret>} → {@code ... path $.apiKeys.<key>}. */
     static String maskGsonLocation(String aLocation) {
         Matcher tail = GSON_TAIL.matcher(aLocation);
-        if (tail.find() && !tail.group(1).isEmpty() && !startsWithKnownField(tail.group(1))) {
-            return aLocation.substring(0, tail.start(1)) + UNKNOWN_FIELD;
+        if (tail.find() && !tail.group(1).isEmpty()) {
+            return aLocation.substring(0, tail.start(1)) + maskText(tail.group(1));
         }
         String masked = API_KEYS_TAIL.matcher(aLocation).replaceAll(API_KEYS + ".<key>");
         return KEYS_TAIL.matcher(masked).replaceAll(KEYS + ".<entry>");
@@ -290,13 +298,14 @@ public final class CommandConfigFile {
      * key, which may itself contain {@code ": "} — the whole message is replaced.
      */
     static String maskYamlError(String aError) {
-        if (!startsWithKnownField(aError)) {
-            return UNKNOWN_FIELD + ": a duplicate or non-scalar key";
+        Matcher whole = YAML_ERROR.matcher(aError);
+        if (whole.matches() && (isKnownField(whole.group(1)) || "top level".equals(whole.group(1)))) {
+            return aError;
         }
         if (aError.startsWith(KEYS + ".") || aError.startsWith(KEYS + "[")) {
             return KEYS + ".<entry>: a duplicate or non-scalar key";
         }
         return aError.startsWith(API_KEYS + ".") || aError.startsWith(API_KEYS + "[")
-                ? API_KEYS + ".<key>: a duplicate or non-scalar key" : aError;
+                ? API_KEYS + ".<key>: a duplicate or non-scalar key" : UNKNOWN_FIELD + ": a duplicate or non-scalar key";
     }
 }

@@ -52,7 +52,7 @@ public class Yaml2GsonConverter {
                 if (strict) {
                     aErrors.add((aPath.isEmpty() ? "top level" : aPath) + ": a key must be a plain name, got " + keyNode.getNodeType());
                 }
-                LOG.warn("Node {} is not SCALAR", keyNode);
+                LOG.warn("A key is not SCALAR but {}", keyNode.getNodeType()); // never the node: its text may be a secret
                 continue;
             }
 

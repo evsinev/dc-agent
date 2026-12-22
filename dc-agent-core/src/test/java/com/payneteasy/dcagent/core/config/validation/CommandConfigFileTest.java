@@ -169,12 +169,37 @@ public class CommandConfigFileTest {
     /** A key that fell out of apiKeys by a wrong indent is a top-level name. */
     @Test
     public void the_name_of_an_unknown_field_is_never_in_a_message() {
-        for (String json : new String[]{"{\"made-up\":1,\"made-up\":2}", "{\"made-up\":{\"a\":1,\"a\":2}}", "{\"made-up\":tru}", "{\"made-up\":[1,}"}) {
+        for (String json : new String[]{"{\"made-up\":1,\"made-up\":2}", "{\"made-up\":{\"a\":1,\"a\":2}}", "{\"made-up\":tru}", "{\"made-up\":[1,}",
+                "{\"dir.made-up\":1,\"dir.made-up\":2}", "{\"dir.made-up\":tru}", "{\"dir[made-up\":{\"a\":tru}}"}) {
             org.assertj.core.api.Assertions.assertThatThrownBy(() -> CommandConfigFile.parseJson(json)).as(json)
                     .hasMessageNotContaining("made-up").hasMessageContaining("<unknown field>");
         }
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> CommandConfigFile.parseYaml("dir: /opt/x\nmade-up: a\nmade-up: b\n"))
-                .hasMessageNotContaining("made-up").hasMessageContaining("<unknown field>");
+        for (String name : new String[]{"made-up", "dir.made-up", "\"dir: made-up\"", "\"top level: made-up\""}) {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> CommandConfigFile.parseYaml(name + ": a\n" + name + ": b\n")).as(name)
+                    .hasMessageNotContaining("made-up").hasMessageContaining("<unknown field>");
+        }
+    }
+
+    @Test
+    public void a_yaml_key_that_is_not_a_name_is_neither_in_the_message_nor_logged() {
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(com.payneteasy.dcagent.core.yaml2json.Yaml2GsonConverter.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> events = new ch.qos.logback.core.read.ListAppender<>();
+        events.start();
+        ch.qos.logback.classic.Level level = logger.getLevel();
+        logger.setLevel(ch.qos.logback.classic.Level.WARN);
+        logger.addAppender(events);
+        try {
+            for (String key : new String[]{"[made-up]: owner", "{[made-up]: owner}", "{a: 1, {made-up: x}: owner}", "? - made-up\n  : owner", "? {made-up: x}\n  : owner"}) {
+                String yaml = "apiKeys:\n  " + key + "\n";
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> CommandConfigFile.parseYaml(yaml)).as(yaml)
+                        .hasMessageNotContaining("made-up");
+            }
+        } finally {
+            logger.detachAppender(events);
+            logger.setLevel(level);
+        }
+        org.assertj.core.api.Assertions.assertThat(events.list).allSatisfy(event ->
+                org.assertj.core.api.Assertions.assertThat(event.getFormattedMessage()).doesNotContain("made-up"));
     }
 
     @Test

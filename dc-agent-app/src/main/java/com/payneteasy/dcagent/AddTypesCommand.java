@@ -1,6 +1,7 @@
 package com.payneteasy.dcagent;
 
 import com.google.gson.JsonObject;
+import com.payneteasy.dcagent.core.config.migration.CalledTypes;
 import com.payneteasy.dcagent.core.config.migration.TypeMigration;
 import com.payneteasy.dcagent.core.config.model.TaskType;
 import com.payneteasy.dcagent.core.config.validation.CommandConfigValidator;
@@ -13,9 +14,11 @@ import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * {@code add-types [--write] [--type <command>=<TYPE>]...}: the missing {@code type} of old configs.
+ * {@code add-types [--write] [--type <command>=<TYPE>]... [--logs <dir>]}: the missing {@code type} of old
+ * configs, by the calls in the agent's log if it has them, else by the fields.
  * Without {@code --write} it only reports. With it, a config that can be of several types is shown
  * without its keys and the type is asked for on stdin; an empty line (or no stdin) skips the config.
  * Each result is checked as the agent would check it, and only one that passes is written.
@@ -30,14 +33,19 @@ final class AddTypesCommand {
     private final PrintStream            out;
 
     /** The parsed arguments; {@code null} from {@link #parse} for a wrong usage. */
-    record Options(boolean write, Map<String, TaskType> types) {
+    record Options(boolean write, Map<String, TaskType> types, Path logs) {
+
+        private static final Path DEFAULT_LOGS = Path.of("/var/log/dc-agent");
 
         static Options parse(String[] aArgs) {
             boolean               write = false;
             Map<String, TaskType> types = new HashMap<>();
+            Path                  logs  = DEFAULT_LOGS;
             for (int i = 1; i < aArgs.length; i++) {
                 if ("--write".equals(aArgs[i])) {
                     write = true;
+                } else if ("--logs".equals(aArgs[i]) && i + 1 < aArgs.length) {
+                    logs = Path.of(aArgs[++i]);
                 } else if ("--type".equals(aArgs[i]) && i + 1 < aArgs.length) {
                     String[] pair = aArgs[++i].split("=", 2);
                     TaskType type = pair.length == 2 ? type(pair[1]) : null;
@@ -49,7 +57,7 @@ final class AddTypesCommand {
                     return null;
                 }
             }
-            return new Options(write, types);
+            return new Options(write, types, logs);
         }
     }
 
@@ -61,15 +69,16 @@ final class AddTypesCommand {
 
     /** The exit code: 0 when every config has (or, without --write, would get) a type. */
     int run(Path aConfigDir, Options aOptions) throws IOException {
-        List<TypeMigration.Untyped> configs = migration.plan(aConfigDir);
+        List<TypeMigration.Untyped> configs = migration.plan(aConfigDir, calledTypes(aOptions.logs()));
         int                         left    = 0;
         if (configs.isEmpty()) {
             out.println("Nothing to do: every config in " + aConfigDir + " has a type");
         }
         for (String name : aOptions.types().keySet()) {
             if (configs.stream().noneMatch(config -> config.name().equals(name))) {
-                out.println("--type " + name + ": no config without a type has this name");
-                left++;
+                // a typo: the config meant would get the assumed type, and a type is written only once
+                out.println("--type " + name + ": no config without a type has this name; nothing written");
+                return 1;
             }
         }
         for (TypeMigration.Untyped config : configs) {
@@ -81,6 +90,15 @@ final class AddTypesCommand {
             out.println("Nothing written; run " + NAME + " --write");
         }
         return left == 0 ? 0 : 1;
+    }
+
+    private Map<String, Set<TaskType>> calledTypes(Path aLogDir) {
+        try {
+            return CalledTypes.read(aLogDir);
+        } catch (IOException e) {
+            out.println("Log " + aLogDir + " not read (" + e.getClass().getSimpleName() + "): the types come from the fields only");
+            return Map.of();
+        }
     }
 
     /** Whether the config got (or, without --write, would get) its type. */
@@ -127,6 +145,9 @@ final class AddTypesCommand {
     }
 
     private static String assumed(TypeMigration.Untyped aConfig, TaskType aType, Options aOptions) {
+        if (aConfig.called().equals(Set.of(aType))) {
+            return " (called so in the log)";
+        }
         TaskType lookalike = aConfig.only() == null || aOptions.types().containsKey(aConfig.name()) ? null
                 : TypeMigration.lookalike(aConfig.original(), aType);
         return lookalike == null ? "" : " (assumed; if it is called by /" + endpoint(lookalike) + "/, give --type "
@@ -138,9 +159,9 @@ final class AddTypesCommand {
         out.println();
         out.println("--- " + fileName(aConfig));
         out.print(TypeMigration.describe(aConfig.original()));
-        out.println("The type is the URL this command is called by:");
+        out.println("The type is the URL this command is called by" + (aConfig.called().isEmpty() ? "" : " (in the log: " + aConfig.called() + ")") + ":");
         for (int i = 0; i < candidates.size(); i++) {
-            out.println("  " + (i + 1) + ") " + candidates.get(i) + "  /dc-agent/" + endpoint(candidates.get(i)) + "/" + aConfig.name());
+            out.println("  " + (i + 1) + ") " + candidates.get(i) + "  " + url(candidates.get(i), aConfig.name()));
         }
         while (true) {
             out.print("Number, or Enter to skip: ");
@@ -165,6 +186,14 @@ final class AddTypesCommand {
             }
         }
         return null;
+    }
+
+    private static String url(TaskType aType, String aName) {
+        return "/dc-agent/" + switch (aType) {
+            case DOCKER    -> "docker/push/" + aName;
+            case FETCH_URL -> "fetch-url/https://…";
+            default        -> endpoint(aType) + "/" + aName;
+        };
     }
 
     private static String endpoint(TaskType aType) {

@@ -94,6 +94,19 @@ public class TypeMigrationTest {
     }
 
     @Test
+    public void one_called_type_decides_and_a_disagreement_is_a_choice() {
+        JsonObject onlyDir = json("{\"dir\":\"/opt/x\"}");
+        List<TaskType> archive = List.of(TaskType.ZIP_ARCHIVE);
+
+        assertThat(TypeMigration.withCalls(archive, onlyDir, java.util.Set.of())).isEqualTo(archive);
+        assertThat(TypeMigration.withCalls(archive, onlyDir, java.util.Set.of(TaskType.ZIP_DIRS))).containsExactly(TaskType.ZIP_DIRS);
+        assertThat(TypeMigration.withCalls(List.of(TaskType.JAR, TaskType.WAR), json("{\"a\":1}"), java.util.Set.of(TaskType.WAR))).containsExactly(TaskType.WAR);
+        assertThat(TypeMigration.withCalls(archive, onlyDir, java.util.Set.of(TaskType.SAVE_ARTIFACT))).containsExactly(TaskType.SAVE_ARTIFACT, TaskType.ZIP_ARCHIVE);
+        assertThat(TypeMigration.withCalls(archive, onlyDir, java.util.EnumSet.of(TaskType.ZIP_ARCHIVE, TaskType.ZIP_DIRS)))
+                .containsExactlyInAnyOrder(TaskType.ZIP_ARCHIVE, TaskType.ZIP_DIRS);
+    }
+
+    @Test
     public void the_lookalike_of_an_assumed_type() {
         assertThat(TypeMigration.lookalike(json("{\"dir\":\"/opt/x\"}"), TaskType.ZIP_ARCHIVE)).isEqualTo(TaskType.ZIP_DIRS);
         assertThat(TypeMigration.lookalike(json("{\"jarFilename\":\"/opt/x/x.jar\"}"), TaskType.JAR)).isEqualTo(TaskType.NODE);

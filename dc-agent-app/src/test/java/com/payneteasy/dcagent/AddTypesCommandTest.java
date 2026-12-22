@@ -30,11 +30,13 @@ public class AddTypesCommandTest {
     public TemporaryFolder tmp = new TemporaryFolder();
 
     private Path   dir;
+    private Path   logs;
     private int    exit;
 
     @Before
     public void setUp() throws Exception {
-        dir = tmp.newFolder("config").toPath().toRealPath();
+        dir  = tmp.newFolder("config").toPath().toRealPath();
+        logs = tmp.newFolder("log").toPath();
     }
 
     private void config(String aFile, String aText) throws Exception {
@@ -51,9 +53,11 @@ public class AddTypesCommandTest {
     }
 
     private String run(String aInput, String... aArgs) throws Exception {
-        String[] args = new String[aArgs.length + 1];
+        String[] args = new String[aArgs.length + 3];
         args[0] = AddTypesCommand.NAME;
-        System.arraycopy(aArgs, 0, args, 1, aArgs.length);
+        args[1] = "--logs";
+        args[2] = logs.toString();
+        System.arraycopy(aArgs, 0, args, 3, aArgs.length);
         ByteArrayOutputStream  out       = new ByteArrayOutputStream();
         exit = new AddTypesCommand(validator(), new BufferedReader(new StringReader(aInput)), new PrintStream(out, true, UTF_8))
                 .run(dir, AddTypesCommand.Options.parse(args));
@@ -140,6 +144,25 @@ public class AddTypesCommandTest {
     }
 
     @Test
+    public void the_calls_in_the_log_win_over_the_assumed_type() throws Exception {
+        config("dirs.json", "{\"dir\":\"/opt/dirs\"," + KEYS + "}");
+        Files.writeString(logs.resolve("current"), "2026.12.01 10:00:00.000 [qtp1-20] WARN  c.p.d.j.CommandAuth  - "
+                + "Command dirs has no type in its config, expected ZIP_DIRS; add \"type\": \"ZIP_DIRS\"\n");
+
+        assertThat(run("", "--write")).contains("WROTE dirs.json: type ZIP_DIRS (called so in the log)");
+        assertThat(type("dirs.json")).isEqualTo("ZIP_DIRS");
+    }
+
+    @Test
+    public void without_a_log_the_fields_decide() throws Exception {
+        config("site.json", "{\"dir\":\"/opt/site\"," + KEYS + "}");
+        Files.delete(logs);
+
+        assertThat(run("")).contains("not read (NoSuchFileException)", "WOULD WRITE site.json: type ZIP_ARCHIVE (assumed");
+        assertThat(exit).isZero();
+    }
+
+    @Test
     public void a_config_edited_while_the_question_was_open_is_not_overwritten() throws Exception {
         String edited = "dir: /opt/app\nunknown: 2\n";
         config("app.yml", "dir: /opt/app\nunknown: 1\n");
@@ -162,8 +185,26 @@ public class AddTypesCommandTest {
     }
 
     @Test
+    public void a_mistyped_name_writes_nothing() throws Exception {
+        config("app.json", "{\"jarFilename\":\"/opt/app/app.jar\",\"serviceName\":\"app\"," + KEYS + "}");
+
+        assertThat(run("", "--write", "--type", "ap=NODE")).contains("ap: no config").doesNotContain("WROTE");
+        assertThat(exit).isEqualTo(1);
+        assertThat(Files.readString(dir.resolve("app.json"))).doesNotContain("type");
+    }
+
+    @Test
+    public void the_question_shows_the_real_urls() throws Exception {
+        config("dc-docker.json", "{\"dir\":\"/opt/x\"," + KEYS + "}");
+        config("fetch-url.json", "{\"dir\":\"/opt/x\"," + KEYS + "}");
+
+        assertThat(run("", "--write")).contains("DOCKER  /dc-agent/docker/push/dc-docker", "FETCH_URL  /dc-agent/fetch-url/https://",
+                "ZIP_ARCHIVE  /dc-agent/zip-archive/dc-docker");
+    }
+
+    @Test
     public void wrong_arguments_are_a_usage_error() {
-        for (String[] args : new String[][]{{"add-types", "--wrte"}, {"add-types", "--type"}, {"add-types", "--type", "a=NOPE"},
+        for (String[] args : new String[][]{{"add-types", "--wrte"}, {"add-types", "--type"}, {"add-types", "--logs"}, {"add-types", "--type", "a=NOPE"},
                 {"add-types", "--type", "a"}, {"add-types", "--type", "a=DOCKER_PUSH"}}) {
             assertThat(AddTypesCommand.Options.parse(args)).as(String.join(" ", args)).isNull();
         }
