@@ -50,6 +50,28 @@ public class TypeMigration {
         }
     }
 
+    /** A config the agent types itself at start: its fields (and the log) leave one type. */
+    public record Typed(Untyped config, TaskType type, JsonObject typed) {
+
+        public String report() {
+            String why = config.called().contains(type) ? " (called so in the log)"
+                    : isAssumed(config.original(), type) ? " (assumed from its fields; if it is called by another URL, correct it)" : "";
+            return config.source().getFileName() + ": type " + type + " added" + why;
+        }
+    }
+
+    /** What the agent adds at start, by file; a config that can be of several types is left to a person. */
+    public Map<Path, Typed> planStart(Path aConfigDir, Map<String, Set<TaskType>> aCalled) throws IOException {
+        Map<Path, Typed> typed = new TreeMap<>();
+        for (Untyped config : plan(aConfigDir, aCalled)) {
+            TaskType type = config.only();
+            if (type != null) {
+                typed.put(config.source(), new Typed(config, type, withType(config.original(), type)));
+            }
+        }
+        return typed;
+    }
+
     public List<Untyped> plan(Path aConfigDir) throws IOException {
         return plan(aConfigDir, Map.of());
     }

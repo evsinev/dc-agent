@@ -53,8 +53,47 @@ public class StartupConfigCheckTest {
         assertThatThrownBy(() -> app.start(config(), dir.toFile()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageStartingWith("Refusing to start: 1 problem(s)")
-                .hasMessageContaining("i4153.json: no \"type\"");
+                .hasMessageContaining("i4153.json: \"dir\" /root must lie inside");
         assertThat(app.jetty()).isNull();
+    }
+
+    @Test
+    public void the_start_adds_the_missing_types_and_a_second_start_changes_no_byte() throws Exception {
+        Path dir = configDir();
+        Files.writeString(dir.resolve("site.json"), "{\"apiKeys\":{\"k\":\"ci\"},\"dir\":\"/opt/site\"}");
+        Files.writeString(dir.resolve("menu.yml"), "# the menu\napiKeys:\n  menu-key: ci\ndir: /opt/menu # here\n");
+
+        ByteArrayOutputStream check = new ByteArrayOutputStream();
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(check, true, UTF_8))).isZero();
+        assertThat(check.toString(UTF_8)).contains("At start the agent will rewrite menu.yml: type ZIP_ARCHIVE added (assumed")
+                .contains("site.json: 1 plaintext key(s) hashed");
+        assertThat(Files.readString(dir.resolve("site.json"))).doesNotContain("type");
+
+        startAndStop(dir);
+        String site = Files.readString(dir.resolve("site.json"));
+        String menu = Files.readString(dir.resolve("menu.yml"));
+        assertThat(site).contains("\"type\": \"ZIP_ARCHIVE\"").contains(TestConfigs.hash("k"));
+        assertThat(menu).contains("type: ZIP_ARCHIVE", "# the menu", "dir: /opt/menu # here", TestConfigs.hash("menu-key")).doesNotContain("menu-key");
+
+        startAndStop(dir);
+        assertThat(Files.readString(dir.resolve("site.json"))).isEqualTo(site);
+        assertThat(Files.readString(dir.resolve("menu.yml"))).isEqualTo(menu);
+    }
+
+    @Test
+    public void a_config_of_several_possible_types_refuses_the_start_and_no_other_is_written() throws Exception {
+        Path   dir     = configDir();
+        String untyped = "{\"apiKeys\":{\"k\":\"ci\"},\"dir\":\"/opt/site\"}";
+        Files.writeString(dir.resolve("site.json"), untyped);
+        Files.writeString(dir.resolve("both.json"), "{\"apiKeys\":{\"k\":\"ci\"},\"warFilename\":\"/opt/a.war\",\"jarFilename\":\"/opt/a.jar\"}");
+
+        assertThatThrownBy(() -> new DcAgentApplication().start(config(), dir.toFile()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageStartingWith("Refusing to start: 1 problem(s)")
+                .hasMessageContaining("both.json: no \"type\"");
+
+        assertThat(Files.readString(dir.resolve("site.json"))).isEqualTo(untyped);
+        assertThat(dir.resolve(DcAgentApplication.CONFIG_LOCK)).doesNotExist();
     }
 
     @Test

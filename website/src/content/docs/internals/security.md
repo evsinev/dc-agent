@@ -29,8 +29,8 @@ config or logging the request:
    `SAVE_ARTIFACT`, `FETCH_URL`, `JAR`, `WAR`, `NODE`, `DOCKER`). Keys belong to a config name, and all configs
    share one directory, so without this a `save-artifact` key would unpack an arbitrary archive
    via `/zip-archive/` into the same `dir`. A config **without** `type`, or with an unknown one, is
-   refused — the type is never guessed (a guess would make a config dropped into the directory
-   without a type valid).
+   refused — a call never guesses the type (a guess would make a config dropped into the running
+   agent's directory without a type valid). Only the start adds a missing one, see below.
 5. The key matches one of the config's `apiKeys`: the agent hashes the sent key (SHA-256) and
    compares the hash, in constant time, with every `sha256:<hex>` entry. The sent value is never
    compared with an entry as it is — the hash from a config is not a key, and a plaintext entry
@@ -56,9 +56,12 @@ loader exception messages are never logged.
 Before its port opens the agent locks `/opt/dc-agent/config` (`.dc-agent.lock`, held while it runs;
 a second agent on the same directory refuses to start) and:
 
-1. checks every config as found — a problem refuses the start and nothing is written, not even the
-   lock file;
-2. hashes every plaintext key. Each rewritten file is a new file created `0600`, given the mode and
+1. checks every config, with a missing `type` added in memory where the fields (and the calls in
+   `/var/log/dc-agent`) leave one — a problem refuses the start and nothing is written, not even the
+   lock file. A config that can be of several types is such a problem;
+2. writes the added types, each named in the log as a warning (whoever can write a config could
+   write its type too, so this grants nothing; its paths and keys are checked as always), then
+   hashes every plaintext key. Each rewritten file is a new file created `0600`, given the mode and
    owner of the one it replaces, `fsync`ed and renamed over it, then the directory is `fsync`ed:
    no partial file, no moment where others can read it, no backup with the old keys, and a power
    loss cannot bring the plaintext back. A `.yml` stays YAML: its text is edited, read

@@ -167,4 +167,19 @@ public class TypeMigrationTest {
         assertThat(json(Files.readString(dir.resolve("x.json")))).isEqualTo(json("{\"type\":\"ZIP_ARCHIVE\",\"dir\":\"/opt/x\"}"));
         assertThat(migration.plan(dir)).isEmpty();
     }
+
+    @Test
+    public void the_start_types_what_leaves_one_type_and_no_log_disagrees_with() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("start-types");
+        for (String name : java.util.List.of("site", "zipped", "logged")) {
+            java.nio.file.Files.writeString(dir.resolve(name + ".json"), "{\"apiKeys\":{},\"dir\":\"/opt/site\"}");
+        }
+
+        java.util.Map<java.nio.file.Path, TypeMigration.Typed> typed = new TypeMigration().planStart(dir, java.util.Map.of(
+                "zipped", java.util.Set.of(TaskType.ZIP_DIRS), "logged", java.util.Set.of(TaskType.ZIP_ARCHIVE)));
+
+        assertThat(typed.values()).extracting(TypeMigration.Typed::report).containsExactly(
+                "logged.json: type ZIP_ARCHIVE added (called so in the log)",
+                "site.json: type ZIP_ARCHIVE added (assumed from its fields; if it is called by another URL, correct it)");
+    }
 }

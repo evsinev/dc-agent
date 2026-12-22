@@ -31,8 +31,8 @@ import java.util.regex.Pattern;
  * <ol>
  *     <li>the name is a {@link CommandNames} name; {@code FETCH_URL} only as {@code fetch-url},
  *     {@code DOCKER} only as {@code dc-docker};</li>
- *     <li>{@code type} is present and is one an agent endpoint serves — never inferred from the other
- *     fields (that would make a dropped-in config without a type valid);</li>
+ *     <li>{@code type} is present and is one an agent endpoint serves — never inferred here from the
+ *     other fields (that would make a dropped-in config without a type valid; the start adds it before);</li>
  *     <li>{@code keys} ({@link CommandKeys}, strict) or the legacy {@code apiKeys} — never both;
  *     {@code apiKeys} is a non-empty object of strings; every key is {@code sha256:<hex>}
  *     ({@link ApiKeyHash}), a plaintext one counted by the {@link ConfigCheckMode};</li>

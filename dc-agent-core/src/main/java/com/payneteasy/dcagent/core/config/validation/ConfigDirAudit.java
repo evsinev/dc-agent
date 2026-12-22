@@ -54,6 +54,11 @@ public class ConfigDirAudit {
 
     /** As {@link #audit(Path, ConfigCheckMode)}; {@code aWarnings} receives the validator's warnings, prefixed. */
     public List<String> audit(Path aConfigDir, ConfigCheckMode aMode, List<String> aWarnings) {
+        return audit(aConfigDir, aMode, aWarnings, Map.of());
+    }
+
+    /** The directory as it would be with {@code aPlanned} written over those files. */
+    public List<String> audit(Path aConfigDir, ConfigCheckMode aMode, List<String> aWarnings, Map<Path, JsonObject> aPlanned) {
         List<String> problems = new ArrayList<>();
         if (!Files.exists(aConfigDir)) {
             problems.add(CONFIG_DIR + aConfigDir + " does not exist");
@@ -89,7 +94,8 @@ public class ConfigDirAudit {
             String fileName = file.getFileName().toString();
             JsonObject object;
             try {
-                object = CommandConfigFile.read(file);
+                JsonObject planned = aPlanned.get(file);
+                object = planned == null ? CommandConfigFile.read(file) : planned;
             } catch (ConfigProblemException e) {
                 problems.addAll(e.getProblems());
                 continue;
