@@ -31,6 +31,11 @@ public class TypeMigration {
 
     private static final String TYPE = "type";
 
+    /** The fields only one type has (jarFilename: NODE too, see {@link #isAssumed}). */
+    private static final Map<String, TaskType> FIELD_TYPES = new TreeMap<>(Map.of("versionFile", TaskType.ZIP_ARCHIVE_VERSION,
+            "warFilename", TaskType.WAR, "jarFilename", TaskType.JAR, "extension", TaskType.SAVE_ARTIFACT,
+            "replaceDirChars", TaskType.SAVE_ARTIFACT, "delete", TaskType.ZIP_DIRS));
+
     /** What a command of any type has. */
     private static final Set<String> COMMON = Set.of(TYPE, "apiKeys", "keys");
 
@@ -111,20 +116,14 @@ public class TypeMigration {
     }
 
     private static List<TaskType> byFields(JsonObject aObject) {
-        if (aObject.has("versionFile")) {
-            return List.of(TaskType.ZIP_ARCHIVE_VERSION);
-        }
-        if (aObject.has("warFilename")) {
-            return List.of(TaskType.WAR);
-        }
-        if (aObject.has("jarFilename")) {
-            return List.of(TaskType.JAR);
-        }
-        if (aObject.has("extension") || aObject.has("replaceDirChars")) {
-            return List.of(TaskType.SAVE_ARTIFACT);
-        }
-        if (aObject.has("delete")) {
-            return List.of(TaskType.ZIP_DIRS);
+        List<TaskType> types = new ArrayList<>();
+        FIELD_TYPES.forEach((field, type) -> {
+            if (aObject.has(field) && !types.contains(type)) {
+                types.add(type);
+            }
+        });
+        if (!types.isEmpty()) {
+            return types; // more than one: the fields contradict each other
         }
         if (isOnlyDir(aObject)) {
             return List.of(TaskType.ZIP_ARCHIVE);
@@ -133,14 +132,11 @@ public class TypeMigration {
     }
 
     /**
-     * The type that looks the same as the one taken, or null: a NODE config has the fields of a JAR, a
-     * ZIP_DIRS without "delete" those of a ZIP_ARCHIVE. The common one is taken, and the command says so.
+     * Whether another type has the same fields: a NODE config those of a JAR, a ZIP_DIRS and a
+     * SAVE_ARTIFACT can be a "dir" alone, too. The common one is taken, and the command says so.
      */
-    public static TaskType lookalike(JsonObject aObject, TaskType aTaken) {
-        if (aTaken == TaskType.JAR) {
-            return TaskType.NODE;
-        }
-        return aTaken == TaskType.ZIP_ARCHIVE && isOnlyDir(aObject) ? TaskType.ZIP_DIRS : null;
+    public static boolean isAssumed(JsonObject aObject, TaskType aTaken) {
+        return aTaken == TaskType.JAR || aTaken == TaskType.ZIP_ARCHIVE && isOnlyDir(aObject);
     }
 
     private static boolean isOnlyDir(JsonObject aObject) {

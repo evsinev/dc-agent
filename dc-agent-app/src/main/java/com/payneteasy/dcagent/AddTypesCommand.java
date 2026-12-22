@@ -152,10 +152,9 @@ final class AddTypesCommand {
         if (aConfig.called().equals(Set.of(aType))) {
             return " (called so in the log)";
         }
-        TaskType lookalike = aConfig.only() == null || aOptions.types().containsKey(aConfig.name()) ? null
-                : TypeMigration.lookalike(aConfig.original(), aType);
-        return lookalike == null ? "" : " (assumed; if it is called by /" + endpoint(lookalike) + "/, give --type "
-                + aConfig.name() + "=" + lookalike + ")";
+        boolean assumed = aConfig.only() == aType && !aOptions.types().containsKey(aConfig.name())
+                && TypeMigration.isAssumed(aConfig.original(), aType);
+        return assumed ? " (assumed; if it is not called by /" + endpoint(aType) + "/, give --type " + aConfig.name() + "=<TYPE>)" : "";
     }
 
     private TaskType ask(TypeMigration.Untyped aConfig) throws IOException {

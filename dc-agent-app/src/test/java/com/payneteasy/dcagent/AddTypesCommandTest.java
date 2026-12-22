@@ -120,7 +120,7 @@ public class AddTypesCommandTest {
         config("app.json", "{\"jarFilename\":\"/opt/app/app.jar\",\"serviceName\":\"app\"," + KEYS + "}");
         config("dirs.json", "{\"dir\":\"/opt/dirs\"," + KEYS + "}");
 
-        assertThat(run("")).contains("app.json: type JAR (assumed", "app=NODE", "dirs.json: type ZIP_ARCHIVE (assumed", "dirs=ZIP_DIRS");
+        assertThat(run("")).contains("app.json: type JAR (assumed; if it is not called by /jar/", "dirs.json: type ZIP_ARCHIVE (assumed; if it is not called by /zip-archive/");
         run("", "--write", "--type", "app=NODE", "--type", "dirs=ZIP_DIRS");
         assertThat(exit).isZero();
         assertThat(type("app.json")).isEqualTo("NODE");

@@ -106,11 +106,17 @@ public class TypeMigrationTest {
     }
 
     @Test
-    public void the_lookalike_of_an_assumed_type() {
-        assertThat(TypeMigration.lookalike(json("{\"dir\":\"/opt/x\"}"), TaskType.ZIP_ARCHIVE)).isEqualTo(TaskType.ZIP_DIRS);
-        assertThat(TypeMigration.lookalike(json("{\"jarFilename\":\"/opt/x/x.jar\"}"), TaskType.JAR)).isEqualTo(TaskType.NODE);
-        assertThat(TypeMigration.lookalike(json("{\"dir\":\"/opt/x\",\"extension\":\"zip\"}"), TaskType.SAVE_ARTIFACT)).isNull();
-        assertThat(TypeMigration.lookalike(json("{\"dir\":\"/opt/x\",\"other\":1}"), TaskType.ZIP_ARCHIVE)).isNull();
+    public void a_type_with_the_fields_of_another_is_assumed() {
+        assertThat(TypeMigration.isAssumed(json("{\"dir\":\"/opt/x\"}"), TaskType.ZIP_ARCHIVE)).isTrue();
+        assertThat(TypeMigration.isAssumed(json("{\"jarFilename\":\"/opt/x/x.jar\"}"), TaskType.JAR)).isTrue();
+        assertThat(TypeMigration.isAssumed(json("{\"dir\":\"/opt/x\",\"extension\":\"zip\"}"), TaskType.SAVE_ARTIFACT)).isFalse();
+        assertThat(TypeMigration.isAssumed(json("{\"dir\":\"/opt/x\",\"other\":1}"), TaskType.ZIP_ARCHIVE)).isFalse();
+    }
+
+    @Test
+    public void fields_of_two_types_are_a_choice() {
+        assertThat(candidates("x", "\"warFilename\":\"/opt/x/x.war\",\"jarFilename\":\"/opt/x/x.jar\",")).containsExactly(TaskType.JAR, TaskType.WAR);
+        assertThat(candidates("x", "\"dir\":\"/opt/x\",\"extension\":\"zip\",\"replaceDirChars\":\"_\",")).containsExactly(TaskType.SAVE_ARTIFACT);
     }
 
     @Test

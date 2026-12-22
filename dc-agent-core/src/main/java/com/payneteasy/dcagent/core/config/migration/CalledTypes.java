@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -45,10 +46,16 @@ public final class CalledTypes {
     /** By command name; empty for a directory without such a log. */
     public static Map<String, Set<TaskType>> read(Path aLogDir) throws IOException {
         for (int attempt = 1; ; attempt++) {
-            List<Path>                 files = logFiles(aLogDir);
-            Map<String, Set<TaskType>> types = read(files);
-            if (files.equals(logFiles(aLogDir))) {
-                return types;
+            List<Path> files = logFiles(aLogDir);
+            try {
+                Map<String, Set<TaskType>> types = read(files);
+                if (files.equals(logFiles(aLogDir))) {
+                    return types;
+                }
+            } catch (NoSuchFileException e) {
+                if (!Files.isDirectory(aLogDir)) {
+                    throw e;
+                } // else the oldest file, deleted by a rotation
             }
             if (attempt == 3) { // rotated while it was read: a file may have been missed
                 throw new IOException("The log keeps rotating");
