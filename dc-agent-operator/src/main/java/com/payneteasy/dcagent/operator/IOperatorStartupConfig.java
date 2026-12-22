@@ -40,6 +40,9 @@ public interface IOperatorStartupConfig extends IJettyStartupParameters {
     @AStartupParameter(name = "REPO_APPS_RELATIVE_DIR", value = "apps")
     String appsDir();
 
+    @AStartupParameter(name = "REPO_ROLLOUTS_RELATIVE_DIR", value = "rollouts")
+    String rolloutsDir();
+
     @AStartupParameter(name = "GIT_SSH_USER_HOME_DIR", value = "AUTO_DETECTED")
     String gitSshUserHomeDir();
 
@@ -69,6 +72,19 @@ public interface IOperatorStartupConfig extends IJettyStartupParameters {
     /** How many archives to keep per agent (oldest are pruned). */
     @AStartupParameter(name = "DC_AGENT_BACKUP_KEEP", value = "5")
     int backupKeepCount();
+    //endregion
+
+    //region rollouts
+    /**
+     * History of rollout runs and the marks of services they have left stopped or not restarted.
+     * Must survive a restart of the operator.
+     */
+    @AStartupParameter(name = "ROLLOUT_RUNS_DIR", value = "./target/dc-operator-rollouts")
+    File rolloutRunsDir();
+
+    /** How many runs to keep: that many one-off ones and that many of rollouts from git. */
+    @AStartupParameter(name = "ROLLOUT_RUNS_KEEP", value = "200")
+    int rolloutRunsKeep();
     //endregion
 
 }

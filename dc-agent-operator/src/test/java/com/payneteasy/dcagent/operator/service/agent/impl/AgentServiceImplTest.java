@@ -104,6 +104,11 @@ public class AgentServiceImplTest {
         }
 
         @Override
+        public IDcAgentControlPlaneRemoteService agentClient(TAgentHost aAgent) {
+            return agentClient(aAgent.getName());
+        }
+
+        @Override
         public TOperatorConfig readConfig() {
             return TOperatorConfig.builder().agents(agents).build();
         }

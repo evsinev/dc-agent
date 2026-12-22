@@ -14,4 +14,6 @@ public interface IAppService {
 
     AppListResponse listApps(AppListRequest aRequest);
 
+    /** File names of {@code apps/} without {@code .yaml}; the files are not read. */
+    List<String> listAppNames();
 }

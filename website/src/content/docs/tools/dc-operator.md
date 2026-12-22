@@ -19,6 +19,11 @@ in the app list), and nothing is sent to the agent. Older versions skipped such 
 they never reached the host — or, with [`sync: MIRROR`](/dc-agent/commands/docker/#directory-sync-mirror),
 would be deleted there.
 
+Several apps are updated in one go with a [rollout](/dc-agent/tools/rollouts/).
+
+A push first runs the check and is not sent when the check fails. `app/status` is `DRIFT` only when
+the check announces a change: information that an agent prints on every check does not count.
+
 ## Build & run
 
 ```bash
@@ -51,6 +56,7 @@ Serves under context path **`/dc-operator`** on port **8052** by default. The Re
 | `agent/list` | List managed agents with their `/app-status` (version, uptime, reachability) and a service summary |
 | `service/list \| view \| send-action/*` | Per-host service inventory and start/stop/etc. actions |
 | `git/log \| status \| pull/*` | Inspect and `git pull` the config repo |
+| `rollout/*` | Group updates, see [Rollouts](/dc-agent/tools/rollouts/#json-api) |
 
 The `agent/list` endpoint powers the **dc-agent list** screen in the React console; it reaches
 every configured agent's [`/app-status`](/dc-agent/reference/http-api/#app-status) plus its
@@ -63,6 +69,9 @@ control-plane service list and returns one combined row per agent.
 | `REPO_DIR` | Local checkout of the config repo |
 | `REPO_APPS_RELATIVE_DIR` | Apps subdirectory (default `apps`) |
 | `REPO_TASKS_RELATIVE_DIR` | Tasks subdirectory (default `tasks`) |
+| `REPO_ROLLOUTS_RELATIVE_DIR` | [Rollouts](/dc-agent/tools/rollouts/) subdirectory (default `rollouts`, may be absent) |
+| `ROLLOUT_RUNS_DIR` | History of rollouts; must survive restarts (default `./target/dc-operator-rollouts`) |
+| `ROLLOUT_RUNS_KEEP` | How many runs to keep (default `200`) |
 | `CONFIG_FILE` | `operator-config.yaml` — agent hosts (see below) |
 | `GIT_*` | Git remote / credentials for pulling the repo |
 | `ASSETS_*` | Locations of the bundled UI `index.js` / `index.css` |

@@ -48,9 +48,11 @@ public class OperatorConfigServiceImpl implements IOperatorConfigService {
 
     @Override
     public IDcAgentControlPlaneRemoteService agentClient(String aHost) {
-        TAgentHost agent   = findAgentHost(aHost).orElseThrow(() -> new IllegalArgumentException("no host " + aHost));
-        String     token   = agent.getCpToken();
-        String     baseUrl = agent.getUrl();
-        return clientFactory.createClient(baseUrl, token);
+        return agentClient(findAgentHost(aHost).orElseThrow(() -> new IllegalArgumentException("no host " + aHost)));
+    }
+
+    @Override
+    public IDcAgentControlPlaneRemoteService agentClient(TAgentHost aAgent) {
+        return clientFactory.createClient(aAgent.getUrl(), aAgent.getCpToken());
     }
 }
