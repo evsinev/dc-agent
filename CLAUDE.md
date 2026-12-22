@@ -69,6 +69,14 @@ Each managed host is described by a `TAgentHost` record with **two token-separat
 
 Driving agents (**operator path**, fleet web UI): browser → operator `/api/app/push/*` → `AppViewServiceImpl` builds the task zip and sends it to the chosen agent; service actions go through `DcAgentControlPlaneClient`. `GitServiceImpl` (jgit + jsch) pulls the config repo of tasks/apps.
 
+### Rollouts (operator)
+Group updates of apps: `rollouts/*.yaml` of the config repo or a one-off YAML (`service/rollout/*`, docs `website/.../tools/rollouts.md`). Rules that are easy to break:
+- **Preview → Run**: `RolloutServiceImpl.run` executes only a cached `RolloutPreview` (bytes, addresses, plan); `RolloutRunner` re-checks the app and the service state before every step and refuses when they differ from the plan.
+- **Marks** (`ServiceMarkStore`, `marks.json`) go to disk **before** a push or `svc -d` and are cleared only after a verified new process; an unreadable file is an error, never "nothing pending".
+- `CheckTextParser` reads the agent's check texts: a line it does not know is never "no changes". A new or changed check message in `FileSystemCheckImpl`/`PushDockerAction` needs its pattern (`CheckTextParserTest` runs the agent's own code).
+- `DOWN_NORMALLY_UP` is both "stopped" and "between two crashes": use `ServiceObserver`, not one snapshot.
+- Whatever changes a service or the repo goes through `OperatorGate`. `check-rollout` works without `operator-config.yaml` (it holds agent keys and is only on the operator).
+
 ### Cross-cutting patterns
 - **Startup config** via the private `com.payneteasy:startup-parameters` lib: interfaces (`IStartupConfig`, `IOperatorStartupConfig`) whose methods carry `@AStartupParameter(name="ENV_VAR", value="default")`, loaded with `StartupParametersFactory.getStartupParameters(...)`. Config values may be `classpath:` URIs (e.g. `classpath:assets/index.js`).
 - **HTTP layers differ:** the agent uses raw `org.eclipse.jetty.server.Server` + the local helper `dc-agent-app/.../jetty/JettyContextRepository`. The operator runs on the private `com.payneteasy.mini` framework (`AppRunner.runApp`) + private `com.payneteasy.jetty.util` (`JettyServerBuilder`, `SafeHttpServlet`, `HealthServlet`). Typed JSON endpoints are registered through the private `api-servlet` `GsonJettyContextHandler.addApi(path, method, RequestClass)`.

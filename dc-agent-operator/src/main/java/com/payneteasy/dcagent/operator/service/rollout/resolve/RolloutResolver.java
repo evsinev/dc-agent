@@ -167,12 +167,13 @@ public class RolloutResolver {
         private void checkTasksAreUsed() {
             Set<String> used = new LinkedHashSet<>();
             targets.values().forEach(it -> used.add(it.taskName()));
-            if (targets.isEmpty()) {
+            // an app that could not be resolved may belong to any of the tasks
+            boolean allResolved = definition.steps().stream().allMatch(it -> it.app() == null || targets.containsKey(it.app()));
+            if (!allResolved) {
                 return;
             }
             for (String task : definition.tasks().keySet()) {
-                // an app that could not be resolved may belong to this task
-                if (!used.contains(task) && problems.isEmpty()) {
+                if (!used.contains(task)) {
                     problems.add(new RolloutProblem(definition.taskLines().get(task), "No step uses the task '" + task + "' from 'tasks'"
                             + "; tasks of this rollout: " + String.join(", ", used)));
                 }

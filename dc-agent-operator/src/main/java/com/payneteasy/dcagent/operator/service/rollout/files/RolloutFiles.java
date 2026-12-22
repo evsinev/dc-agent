@@ -26,22 +26,30 @@ public class RolloutFiles {
 
     /** Names without {@code .yaml}, sorted. */
     public List<String> names() {
-        return SafeFiles.listFiles(dir, it -> it.isFile() && it.getName().endsWith(EXTENSION)).stream()
-                .map(it -> it.getName().substring(0, it.getName().length() - EXTENSION.length()))
+        return SafeFiles.listFiles(dir, it -> it.isFile() && isRollout(it.getName())).stream()
+                .map(it -> name(it.getName()))
                 .sorted()
                 .toList();
     }
 
-    /** Files that look like rollouts but would never be shown. */
+    /** Files that look like rollouts but are never read. */
     public List<String> ignoredFiles() {
-        return SafeFiles.listFiles(dir, it -> it.isFile() && it.getName().endsWith(".yml")).stream()
+        return SafeFiles.listFiles(dir, it -> it.isFile() && !isRollout(it.getName()) && (it.getName().endsWith(EXTENSION) || it.getName().endsWith(".yml"))).stream()
                 .map(File::getName)
                 .sorted()
                 .toList();
     }
 
+    private static boolean isRollout(String aFile) {
+        return aFile.endsWith(EXTENSION) && RolloutParser.NAME.matcher(name(aFile)).matches();
+    }
+
+    private static String name(String aFile) {
+        return aFile.substring(0, aFile.length() - EXTENSION.length());
+    }
+
     public Optional<String> read(String aName) {
-        if (!RolloutParser.NAME.matcher(aName).matches() || !names().contains(aName)) {
+        if (!names().contains(aName)) {
             return Optional.empty();
         }
         return Optional.of(read(new File(dir, aName + EXTENSION)));

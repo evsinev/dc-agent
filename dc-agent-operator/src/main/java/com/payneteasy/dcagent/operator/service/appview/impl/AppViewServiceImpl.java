@@ -18,12 +18,17 @@ import com.payneteasy.dcagent.operator.service.appview.model.AppViewResult;
 import com.payneteasy.dcagent.operator.service.checktext.CheckTextParser;
 import com.payneteasy.dcagent.operator.service.config.IOperatorConfigService;
 import com.payneteasy.dcagent.operator.service.config.model.TAgentHost;
+import com.payneteasy.dcagent.operator.service.rollout.manual.ManualChanges;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.AppTarget;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.TaskArchive;
 import com.payneteasy.dcagent.operator.service.taskcreate.ITaskCreateService;
+import com.payneteasy.mini.core.error.exception.ApiErrorException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.File;
 import java.io.IOException;
+import java.util.Optional;
+import java.util.function.Supplier;
 
 import static com.payneteasy.dcagent.core.exception.HttpProblemBuilder.problem;
 import static com.payneteasy.jetty.util.Strings.isEmpty;
@@ -37,13 +42,15 @@ public class AppViewServiceImpl implements IAppViewService {
     private final IOperatorConfigService configService;
     private final IAppService            appService;
     private final ITaskCreateService     taskCreateService;
+    private final ManualChanges          manualChanges;
     private final CheckTextParser        checkTextParser = new CheckTextParser();
 
-    public AppViewServiceImpl(ISendTaskService sendTaskService, IOperatorConfigService configService, IAppService appService, ITaskCreateService taskCreateService) {
+    public AppViewServiceImpl(ISendTaskService sendTaskService, IOperatorConfigService configService, IAppService appService, ITaskCreateService taskCreateService, ManualChanges manualChanges) {
         this.sendTaskService   = sendTaskService;
         this.configService     = configService;
         this.appService        = appService;
         this.taskCreateService = taskCreateService;
+        this.manualChanges     = manualChanges;
     }
 
     @Override
@@ -63,7 +70,7 @@ public class AppViewServiceImpl implements IAppViewService {
         String         taskName = app.getTaskName();
         SendTaskResult checkTaskResult;
         try(TempFile taskFile = taskCreateService.createTaskZipFile(taskName)) {
-            checkTaskResult = runTask(taskName, app.getTaskHost(), taskFile.getFile(), aTaskType);
+            checkTaskResult = runTask(aAppName, app, readAllBytes(taskFile.getFile().toPath()), aTaskType);
         } catch (UnreadableTaskFilesException e) {
             // shown like a failed agent call: red text in the app view, ERROR in the app list
             LOG.error("Cannot pack task {}", taskName, e);
@@ -87,23 +94,43 @@ public class AppViewServiceImpl implements IAppViewService {
                 .build();
     }
 
-    private SendTaskResult runTask(String aTaskName, String aHost, File aTaskFile, TaskType aTaskType) {
+    private SendTaskResult runTask(String aAppName, TApp aApp, byte[] aTask, TaskType aTaskType) {
         try {
-            TAgentHost agent = configService.findAgentHost(aHost).orElseThrow(() -> new IllegalArgumentException("No config for host " + aHost));
-
-            return sendTaskService.sendTask(SendTaskParam.builder()
-                    .taskName       ( aTaskName                        )
-                    .agentBaseUrl   ( agent.getUrl()                   )
-                    .taskBytes      ( readAllBytes(aTaskFile.toPath()) )
-                    .taskType       ( aTaskType                        )
-                    .accessToken    ( agent.getToken()                 )
+            TAgentHost               agent = configService.findAgentHost(aApp.getTaskHost()).orElseThrow(() -> new IllegalArgumentException("No config for host " + aApp.getTaskHost()));
+            Supplier<SendTaskResult> send  = () -> sendTaskService.sendTask(SendTaskParam.builder()
+                    .taskName       ( aApp.getTaskName() )
+                    .agentBaseUrl   ( agent.getUrl()     )
+                    .taskBytes      ( aTask              )
+                    .taskType       ( aTaskType          )
+                    .accessToken    ( agent.getToken()   )
                     .build());
+
+            if (aTaskType != TaskType.DOCKER_PUSH) {
+                return send.get();
+            }
+            Optional<TaskArchive> archive = readArchive(aAppName, aTask);
+            return archive.isPresent()
+                    ? manualChanges.push(new AppTarget(aAppName, aApp.getTaskName(), aApp.getTaskHost(), agent.getUrl(), archive.get()), send)
+                    : send.get();
+        } catch (ApiErrorException e) {
+            // a rollout works with the service: the answer is 409, nothing was sent
+            throw e;
         } catch (Exception e) {
-            LOG.error("Cannot check task {}", aTaskName, e);
+            LOG.error("Cannot check task {}", aApp.getTaskName(), e);
             return SendTaskResult.builder()
                     .statusCode(-500)
                     .text(e.getMessage())
                     .build();
+        }
+    }
+
+    /** The agent has the last word about a task the operator cannot read: it is sent as before. */
+    private static Optional<TaskArchive> readArchive(String aAppName, byte[] aTask) {
+        try {
+            return Optional.of(TaskArchive.read(aTask));
+        } catch (RuntimeException e) {
+            LOG.warn("Cannot tell the service of {}, pushing without a mark", aAppName, e);
+            return Optional.empty();
         }
     }
 

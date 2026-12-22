@@ -14,9 +14,16 @@ import java.util.regex.Pattern;
 public class CheckTextParser {
 
     private static final String DIFF_INDENT = "  ";
+    private static final String NO_DIFF     = "⚠ ";
 
-    /** {@code docker --version} may answer in several lines (podman-docker adds a notice). */
-    private static final int MAX_VERSION_LINES = 6;
+    /** {@code docker --version} may answer in several lines: podman-docker adds a notice, podman a warning. */
+    private static final int     MAX_VERSION_LINES = 6;
+    private static final String  VERSION_NOTICE    = "(?:Emulate Docker CLI using podman\\.|time=\"|WARN\\[).*";
+    private static final String  VERSION           = "(?i:podman|docker) version \\d.*\\)";
+    private static final Pattern VERSION_FIRST     = Pattern.compile("passwdEntry via (?:podman|docker) \\((?:" + VERSION + "|" + VERSION_NOTICE + ")");
+    private static final Pattern VERSION_NEXT      = Pattern.compile(VERSION_NOTICE);
+    private static final Pattern VERSION_LAST      = Pattern.compile(VERSION);
+    private static final Pattern VERSION_ONE_LINE  = Pattern.compile("passwdEntry via (?:podman|docker) \\(" + VERSION);
 
     /** The directory the agent extracts the task into: a new name for every request. */
     private static final Pattern WORK_DIR = Pattern.compile("/\\S*/docker-[A-Za-z0-9._-]+-\\d{10,}-[0-9a-f]{8}/");
@@ -36,8 +43,6 @@ public class CheckTextParser {
     private static final Pattern SET_ATTRIBUTES   = Pattern.compile("Will set (.+?) on (/.+)");
     private static final Pattern CHANGE_ATTRIBUTES = Pattern.compile("Will change (.+?) of (/.+)");
     private static final Pattern DELETE           = Pattern.compile("Will delete (.+)");
-
-    private static final String PASSWD_ENTRY = "passwdEntry via ";
 
     private static final List<Pattern> INFO = List.of(
               Pattern.compile("securityContext: runAsUser together with privileged: true .*")
@@ -59,7 +64,7 @@ public class CheckTextParser {
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
 
-            if (current != null && line.startsWith(DIFF_INDENT)) {
+            if (current != null && line.startsWith(DIFF_INDENT) && current.accepts(line.substring(DIFF_INDENT.length()))) {
                 String diff = line.substring(DIFF_INDENT.length());
                 if (current.diff.isEmpty()) {
                     diff = DIFF_TEMP_HEADER.matcher(diff).replaceFirst("--- temp.tmp");
@@ -84,13 +89,11 @@ public class CheckTextParser {
             addTo(operations, current);
             current = null;
 
-            if (message.startsWith(PASSWD_ENTRY)) {
-                int last = lastVersionLine(lines, i);
-                if (last >= 0) {
-                    info.add(joinLines(lines, i, last));
-                    i = last;
-                    continue;
-                }
+            int lastVersionLine = lastVersionLine(message, lines, i);
+            if (lastVersionLine >= 0) {
+                info.add(joinLines(lines, i, lastVersionLine));
+                i = lastVersionLine;
+                continue;
             }
             if (isInfo(message)) {
                 info.add(message);
@@ -103,10 +106,20 @@ public class CheckTextParser {
         return new CheckReport(operations, info, unknown, normalized.toString());
     }
 
-    private static int lastVersionLine(String[] aLines, int aFirst) {
-        for (int i = aFirst; i < aLines.length && i < aFirst + MAX_VERSION_LINES; i++) {
-            if (aLines[i].endsWith(")")) {
+    /** Only lines of a known form are taken in: anything else after the first one must not be hidden. */
+    private static int lastVersionLine(String aMessage, String[] aLines, int aFirst) {
+        if (VERSION_ONE_LINE.matcher(aMessage).matches()) {
+            return aFirst;
+        }
+        if (!VERSION_FIRST.matcher(aMessage).matches()) {
+            return -1;
+        }
+        for (int i = aFirst + 1; i < aLines.length && i < aFirst + MAX_VERSION_LINES; i++) {
+            if (VERSION_LAST.matcher(aLines[i]).matches()) {
                 return i;
+            }
+            if (!VERSION_NEXT.matcher(aLines[i]).matches()) {
+                return -1;
             }
         }
         return -1;
@@ -186,6 +199,19 @@ public class CheckTextParser {
             type       = aType;
             path       = aPath;
             attributes = aAttributes;
+        }
+
+        /** The lines of {@code Diffs.logDiff}: a unified diff without context, or why there is none. */
+        private boolean accepts(String aLine) {
+            if (aLine.startsWith(NO_DIFF)) {
+                return type.writesContent();
+            }
+            return switch (diff.size()) {
+                case 0  -> type.writesContent() && aLine.startsWith("--- ");
+                case 1  -> aLine.startsWith("+++ ");
+                case 2  -> aLine.startsWith("@@ ");
+                default -> aLine.startsWith("+") || aLine.startsWith("-") || aLine.startsWith("@@ ");
+            };
         }
     }
 }

@@ -142,11 +142,14 @@ public class CheckTextParserTest {
     public void only_temporary_names_are_normalized() {
         String text = """
                 🗃️  Will copy file /tmp/docker-api-%s/a.txt to /opt/a.txt ...
+                  --- a.txt
+                  +++ modified.txt
                   @@ -1,1 +1,1 @@
                   +/tmp/docker-api-1797909176000-0a1b2c3d/ %s
                 🗄️  Will write file /service/api/run ...
                   --- temp-%s.tmp
                   +++ modified.txt
+                  @@ -0,0 +1,1 @@
                   +docker run api
                 """;
 
@@ -157,5 +160,61 @@ public class CheckTextParserTest {
         assertThat(second).isEqualTo(first);
         assertThat(other).isNotEqualTo(first);
         assertThat(first).contains("+/tmp/docker-api-1797909176000-0a1b2c3d/ same");
+    }
+
+    @Test
+    public void a_line_after_an_unfinished_version_is_not_hidden() {
+        CheckReport report = parser.parse("""
+                👤  passwdEntry via podman (version unavailable
+                Will replace service definition (restart required)
+                """);
+
+        assertThat(report.isClean()).isFalse();
+        assertThat(report.unknown()).hasSize(2);
+
+        report = parser.parse("""
+                👤  passwdEntry via podman (Emulate Docker CLI using podman. Create /etc/containers/nodocker to quiet msg.
+                Will replace service definition (restart required)
+                podman version 4.9.4)
+                """);
+        assertThat(report.unknown()).hasSize(3);
+    }
+
+    @Test
+    public void an_indented_line_is_a_diff_line_only_where_a_diff_can_be() {
+        assertThat(parser.parse("""
+                📁  Will create directory /opt/a ...
+                  Will format the disk
+                """).unknown()).containsExactly("  Will format the disk");
+
+        assertThat(parser.parse("""
+                🗄️  Will write file /opt/a ...
+                  Will format the disk
+                """).unknown()).containsExactly("  Will format the disk");
+
+        assertThat(parser.parse("""
+                🗄️  Will write file /opt/a ...
+                  --- temp-1.tmp
+                  +++ modified.txt
+                  @@ -1,1 +1,1 @@
+                  -a
+                  +b
+                  Will format the disk
+                """).unknown()).containsExactly("  Will format the disk");
+    }
+
+    /** A binary file: the agent says why it cannot show a diff. */
+    @Test
+    public void a_missing_diff_is_shown_with_its_reason() throws Exception {
+        File from = new File(folder.getRoot(), "from.bin");
+        File to   = new File(folder.getRoot(), "to.bin");
+        Files.write(from.toPath(), new byte[]{(byte) 0xff, 1});
+        Files.write(to.toPath(), new byte[]{(byte) 0xff, 2});
+        fileSystem.copyFile(null, from, to);
+
+        CheckReport report = report();
+
+        assertThat(report.unknown()).isEmpty();
+        assertThat(report.operations().get(0).diff()).hasSize(1).allMatch(it -> it.startsWith("⚠ Error while diff"));
     }
 }

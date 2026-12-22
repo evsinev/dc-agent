@@ -5,11 +5,10 @@ import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.StatusCommand;
 import org.eclipse.jgit.api.errors.GitAPIException;
-import org.eclipse.jgit.errors.AmbiguousObjectException;
-import org.eclipse.jgit.errors.IncorrectObjectTypeException;
-import org.eclipse.jgit.errors.MissingObjectException;
+import org.eclipse.jgit.lib.AbbreviatedObjectId;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.ObjectReader;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevWalk;
@@ -18,6 +17,7 @@ import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
 
@@ -39,13 +39,21 @@ public class RepoInspector {
         }
     }
 
-    /** Whether the commit is HEAD or one of its ancestors. */
+    /**
+     * Whether the commit is HEAD or one of its ancestors. Only an object id counts:
+     * {@code Repository.resolve} would prefer a tag or a branch of the same name.
+     *
+     * @param aCommit 7-40 hex digits
+     */
     public boolean isInHead(String aCommit) {
-        try (Repository repository = open(); RevWalk walk = new RevWalk(repository)) {
-            ObjectId id = repository.resolve(aCommit + "^{commit}");
-            return id != null && walk.isMergedInto(walk.parseCommit(id), walk.parseCommit(resolveHead(repository)));
-        } catch (MissingObjectException | IncorrectObjectTypeException | AmbiguousObjectException e) {
-            return false;
+        try (Repository repository = open(); RevWalk walk = new RevWalk(repository); ObjectReader reader = repository.newObjectReader()) {
+            List<RevCommit> commits = new ArrayList<>();
+            for (ObjectId id : reader.resolve(AbbreviatedObjectId.fromString(aCommit))) {
+                if (reader.has(id) && reader.open(id).getType() == Constants.OBJ_COMMIT) {
+                    commits.add(walk.parseCommit(id));
+                }
+            }
+            return commits.size() == 1 && walk.isMergedInto(commits.get(0), walk.parseCommit(resolveHead(repository)));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot look for " + aCommit + " in " + repoDir, e);
         }

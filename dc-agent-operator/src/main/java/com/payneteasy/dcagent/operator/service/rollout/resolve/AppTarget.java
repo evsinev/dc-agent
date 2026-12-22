@@ -12,7 +12,11 @@ public record AppTarget(String appName, String taskName, String host, String age
         return archive.serviceName();
     }
 
+    public ServiceAddress address() {
+        return new ServiceAddress(host, agentUrl, serviceName());
+    }
+
     public ServiceKey key() {
-        return new ServiceKey(agentUrl != null ? agentUrl : host, serviceName());
+        return address().key();
     }
 }

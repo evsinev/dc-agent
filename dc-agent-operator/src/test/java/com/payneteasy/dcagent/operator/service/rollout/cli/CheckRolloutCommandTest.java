@@ -110,7 +110,7 @@ public class CheckRolloutCommandTest {
                         + " STOP_START (stopped while files change), RELOAD (svc -h, same process)"
                 , "6: No 'verify.stable' for 'api-2'; set it in defaults.verify, tasks.api.verify or the step, e.g. 'verify: { stable: 5s }'");
         assertThat(problems(2)).isEmpty();
-        assertThat(problems(3)).containsExactly("0: The operator reads only *.yaml: rename the file");
+        assertThat(problems(3)).hasSize(1).allMatch(it -> it.contains("the name must be <name>.yaml"));
     }
 
     @Test
@@ -122,6 +122,9 @@ public class CheckRolloutCommandTest {
 
         assertThat(run(head + "tasks:\n  apy: { activate: HANGUP }\nsteps:\n  - update: api-1\n", "--json", "-")).isEqualTo(1);
         assertThat(problems(0)).containsExactly("4: No step uses the task 'apy' from 'tasks'; tasks of this rollout: api");
+
+        assertThat(run(head + "tasks:\n  apy: { activate: HANGUP }\n  api2: { activate: TERMINATE }\nsteps:\n  - update: api-1\n", "--json", "-")).isEqualTo(1);
+        assertThat(problems(0)).hasSize(2);
 
         assertThat(run(head + "steps:\n  - update: api-1\n  - update: copy\n", "--json", "-")).isEqualTo(1);
         assertThat(problems(0)).containsExactly("5: 'copy' and 'api-1' are the same service api-svc on host-1; keep one of them");
@@ -174,5 +177,34 @@ public class CheckRolloutCommandTest {
         assertThat(run("", "--repo", folder.getRoot().getPath())).isEqualTo(2);
         assertThat(err.toString(UTF_8)).contains("point --repo to the config repository");
         assertThat(run("", "--help")).isZero();
+    }
+
+    @Test
+    public void files_with_wrong_names_are_problems_and_do_not_hide_the_others() throws Exception {
+        repo.rollout("good", GOOD).rollout("billing prod", GOOD).rollout("_draft", GOOD);
+
+        assertThat(run("", "--json")).isEqualTo(1);
+
+        assertThat(json().getAsJsonArray("rollouts")).extracting(it -> it.getAsJsonObject().get("file").getAsString())
+                .containsExactly("good", "_draft.yaml", "billing prod.yaml");
+        assertThat(problems(0)).isEmpty();
+        assertThat(problems(1)).hasSize(1);
+    }
+
+    @Test
+    public void a_broken_operator_config_is_not_quoted() throws Exception {
+        repo.rollout("deploy", GOOD);
+        Files.writeString(config.toPath(), "agents:\n  - { name: host-1, token: SECRET-1\n  cpToken: SECRET-2 }}\n");
+
+        assertThat(run("", "--json", "deploy")).isEqualTo(2);
+
+        assertThat(out.toString(UTF_8) + err.toString(UTF_8)).contains("Cannot read the operator config").doesNotContain("SECRET");
+    }
+
+    @Test
+    public void a_required_commit_without_a_git_repository_does_not_tell_local_paths() {
+        assertThat(run("title: t\nrequires: { commit: deadbeef }\nsteps:\n  - stop: api-1\n", "--json", "-")).isZero();
+
+        assertThat(out.toString(UTF_8)).contains("there is no git history here").doesNotContain(folder.getRoot().getPath());
     }
 }

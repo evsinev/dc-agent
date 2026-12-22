@@ -1,0 +1,136 @@
+package com.payneteasy.dcagent.operator.service.rollout.mark;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.payneteasy.dcagent.core.util.AtomicFiles;
+import com.payneteasy.dcagent.core.util.SafeFiles;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceAddress;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceKey;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.UnaryOperator;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/**
+ * Marks of all services in one small file. A write is durable when the method returns, otherwise it
+ * throws and the change the mark announces must not be made. A file that cannot be read is an error
+ * for every method: it must not look like "nothing is pending".
+ */
+public class ServiceMarkStore {
+
+    private final Gson gson = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
+    private final File file;
+
+    private Map<ServiceKey, ServiceMark> marks;
+
+    public ServiceMarkStore(File aDir) {
+        file = new File(aDir, "marks.json").getAbsoluteFile();
+    }
+
+    public synchronized Optional<ServiceMark> find(ServiceKey aKey) {
+        return Optional.ofNullable(load().get(aKey));
+    }
+
+    public synchronized List<ServiceMark> all() {
+        return new ArrayList<>(load().values());
+    }
+
+    /** Before a push. */
+    public void markPending(ServiceAddress aService, String aAppName, PendingType aType, String aRunId, long aNow) {
+        update(aService, aAppName, it -> new ServiceMark(it.agentUrl(), it.serviceName(), it.host(), it.appName(), it.version()
+                , PendingType.max(aType, it.pending()), it.pending() != null ? it.pendingSince() : aNow
+                , it.stopped(), it.stoppedSince(), it.startLater(), aRunId != null ? aRunId : it.runId()));
+    }
+
+    /** Before {@code svc -d}. */
+    public void markStopped(ServiceAddress aService, String aAppName, boolean aStartLater, String aRunId, long aNow) {
+        update(aService, aAppName, it -> new ServiceMark(it.agentUrl(), it.serviceName(), it.host(), it.appName(), it.version()
+                , it.pending(), it.pendingSince(), true, aNow, aStartLater, aRunId));
+    }
+
+    /** A new process has started after the files were written and is verified. */
+    public synchronized void clear(ServiceKey aKey) {
+        if (load().containsKey(aKey)) {
+            Map<ServiceKey, ServiceMark> changed = new LinkedHashMap<>(load());
+            changed.remove(aKey);
+            save(changed);
+        }
+    }
+
+    /** Clears only if nobody has written the mark since it was read. */
+    public synchronized void clearIfSame(ServiceMark aMark) {
+        if (aMark.equals(load().get(aMark.key()))) {
+            clear(aMark.key());
+        }
+    }
+
+    /** The service is not stopped any more, or was meant to stay so; what is pending stays. */
+    public synchronized void clearStopped(ServiceKey aKey) {
+        ServiceMark mark = load().get(aKey);
+        if (mark == null || !mark.stopped()) {
+            return;
+        }
+        put(new ServiceMark(mark.agentUrl(), mark.serviceName(), mark.host(), mark.appName(), mark.version()
+                , mark.pending(), mark.pendingSince(), false, 0, false, mark.runId()));
+    }
+
+    private synchronized void update(ServiceAddress aService, String aAppName, UnaryOperator<ServiceMark> aChange) {
+        ServiceMark current = load().get(aService.key());
+        ServiceMark base    = current != null ? current : new ServiceMark(aService.key().agentUrl(), aService.serviceName(), aService.host(), aAppName
+                , null, null, 0, false, 0, false, null);
+        put(aChange.apply(base));
+    }
+
+    private void put(ServiceMark aMark) {
+        Map<ServiceKey, ServiceMark> changed = new LinkedHashMap<>(load());
+        if (aMark.isEmpty()) {
+            changed.remove(aMark.key());
+        } else {
+            changed.put(aMark.key(), new ServiceMark(aMark.agentUrl(), aMark.serviceName(), aMark.host(), aMark.appName(), UUID.randomUUID().toString()
+                    , aMark.pending(), aMark.pendingSince(), aMark.stopped(), aMark.stoppedSince(), aMark.startLater(), aMark.runId()));
+        }
+        save(changed);
+    }
+
+    private void save(Map<ServiceKey, ServiceMark> aMarks) {
+        SafeFiles.createDirs(file.getParentFile());
+        try {
+            AtomicFiles.replace(file.toPath(), gson.toJson(aMarks.values()).getBytes(UTF_8));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot write " + file, e);
+        }
+        marks = aMarks;
+    }
+
+    private Map<ServiceKey, ServiceMark> load() {
+        if (marks != null) {
+            return marks;
+        }
+        Map<ServiceKey, ServiceMark> loaded = new LinkedHashMap<>();
+        if (file.exists()) {
+            try {
+                ServiceMark[] items = gson.fromJson(Files.readString(file.toPath()), ServiceMark[].class);
+                if (items == null) {
+                    throw new IllegalStateException("The file is empty");
+                }
+                for (ServiceMark mark : items) {
+                    loaded.put(mark.key(), mark);
+                }
+            } catch (IOException | RuntimeException e) {
+                throw new IllegalStateException("Cannot read " + file + ": it says which services still need a restart; repair or remove it", e);
+            }
+        }
+        marks = loaded;
+        return marks;
+    }
+}

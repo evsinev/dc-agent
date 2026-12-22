@@ -55,7 +55,7 @@ public class RolloutValidator {
                 aWarnings.add(new RolloutProblem(0, "The commit " + aCommit + " from 'requires' is not in HEAD of this repository; it cannot run before a pull brings it"));
             }
         } catch (RuntimeException e) {
-            aWarnings.add(new RolloutProblem(0, "Cannot look for the commit from 'requires': " + e.getMessage()));
+            aWarnings.add(new RolloutProblem(0, "Cannot look for the commit " + aCommit + " from 'requires': there is no git history here"));
         }
     }
 }

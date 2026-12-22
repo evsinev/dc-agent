@@ -1,0 +1,40 @@
+package com.payneteasy.dcagent.operator.service.rollout.preview;
+
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+
+/** Previews that can still be run. They hold packed tasks, so there are few of them and not for long. */
+public class PreviewCache {
+
+    public static final long TTL_MS = 30 * 60_000L;
+
+    private static final int MAX = 20;
+
+    private final Map<String, RolloutPreview> previews = new LinkedHashMap<>();
+
+    public synchronized void put(RolloutPreview aPreview, long aNow) {
+        removeOld(aNow);
+        previews.put(aPreview.previewId(), aPreview);
+        Iterator<String> oldest = previews.keySet().iterator();
+        while (previews.size() > MAX) {
+            oldest.next();
+            oldest.remove();
+        }
+    }
+
+    public synchronized Optional<RolloutPreview> find(String aPreviewId, long aNow) {
+        removeOld(aNow);
+        return Optional.ofNullable(previews.get(aPreviewId));
+    }
+
+    /** Taken by a run: the same preview is not run twice. */
+    public synchronized void remove(String aPreviewId) {
+        previews.remove(aPreviewId);
+    }
+
+    private void removeOld(long aNow) {
+        previews.values().removeIf(it -> aNow - it.createdAt() > TTL_MS);
+    }
+}

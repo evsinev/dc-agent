@@ -7,6 +7,7 @@ import com.payneteasy.dcagent.operator.service.app.impl.AppServiceImpl;
 import com.payneteasy.dcagent.operator.service.config.impl.OperatorConfigServiceImpl;
 import com.payneteasy.dcagent.operator.service.git.impl.RepoInspector;
 import com.payneteasy.dcagent.operator.service.rollout.files.RolloutFiles;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.HostLookup;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.RolloutResolver;
 import com.payneteasy.dcagent.operator.service.rollout.validate.RolloutValidation;
 import com.payneteasy.dcagent.operator.service.rollout.validate.RolloutValidator;
@@ -95,7 +96,7 @@ public class CheckRolloutCommand {
         OperatorConfigServiceImpl hosts = hosts();
 
         RolloutResolver resolver = new RolloutResolver(new AppServiceImpl(appsDir), new TaskCreateServiceImpl(tasksDir)
-                , hosts == null ? null : hosts::findAgentHost);
+                , hosts == null ? null : new HostLookup(hosts));
         RolloutValidator validator = new RolloutValidator(resolver, new RepoInspector(repoDir), startup.getJettyContext());
 
         List<RolloutValidation> validations = new ArrayList<>();
@@ -129,7 +130,7 @@ public class CheckRolloutCommand {
 
     private static RolloutValidation ignored(String aFile) {
         return new RolloutValidation(aFile, false, null
-                , List.of(new RolloutProblem(0, "The operator reads only *.yaml: rename the file")), List.of(), List.of(), null);
+                , List.of(new RolloutProblem(0, "The operator does not read this file: the name must be <name>.yaml, where <name> matches " + RolloutParser.NAME.pattern())), List.of(), List.of(), null);
     }
 
     private String read(String aFile, RolloutFiles aFiles) {

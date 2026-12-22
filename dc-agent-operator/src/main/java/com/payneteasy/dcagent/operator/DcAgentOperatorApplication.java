@@ -17,7 +17,15 @@ import com.payneteasy.dcagent.operator.service.appview.IAppViewService;
 import com.payneteasy.dcagent.operator.service.appview.messages.AppPushRequest;
 import com.payneteasy.dcagent.operator.service.appview.messages.AppViewRequest;
 import com.payneteasy.dcagent.operator.service.git.IGitService;
+import com.payneteasy.dcagent.operator.service.rollout.IRolloutService;
 import com.payneteasy.dcagent.operator.service.rollout.cli.CheckRolloutCommand;
+import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutContinueRequest;
+import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutNameRequest;
+import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutPreviewRequest;
+import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutRunIdRequest;
+import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutRunRequest;
+import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutRunsRequest;
+import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutValidateRequest;
 import com.payneteasy.dcagent.operator.service.services.ITraitService;
 import com.payneteasy.dcagent.operator.service.command.messages.*;
 import com.payneteasy.dcagent.operator.service.services.messages.HostServiceListRequest;
@@ -105,6 +113,7 @@ public class DcAgentOperatorApplication {
                 .build();
 
         factory.backupService().start(config.backupInterval());
+        factory.rolloutRuns().markInterrupted();
 
         jetty.startJetty();
     }
@@ -133,6 +142,7 @@ public class DcAgentOperatorApplication {
         IAgentService   agentService   = aFactory.agentService();
         ICommandService commandService = aFactory.commandService();
         IInfoService    infoService    = aFactory.infoService();
+        IRolloutService rolloutService = aFactory.rolloutService();
 
         gsonHandler.addApi("/api/info"          , infoService::info           , VoidRequest.class);
         gsonHandler.addApi("/api/agent/list"    , agentService::listAgents    , VoidRequest.class);
@@ -171,6 +181,17 @@ public class DcAgentOperatorApplication {
         gsonHandler.addApi("/api/git/log/*"   , gitService::log   , VoidRequest.class);
         gsonHandler.addApi("/api/git/status/*", gitService::status, VoidRequest.class);
         gsonHandler.addApi("/api/git/pull/*"  , gitService::pull  , VoidRequest.class);
+
+        gsonHandler.addApi("/api/rollout/list"        , rolloutService::list       , VoidRequest.class);
+        gsonHandler.addApi("/api/rollout/status/*"    , rolloutService::status     , RolloutNameRequest.class);
+        gsonHandler.addApi("/api/rollout/validate"    , rolloutService::validate   , RolloutValidateRequest.class);
+        gsonHandler.addApi("/api/rollout/preview"     , rolloutService::preview    , RolloutPreviewRequest.class);
+        gsonHandler.addApi("/api/rollout/run"         , rolloutService::run        , RolloutRunRequest.class);
+        gsonHandler.addApi("/api/rollout/run/view"    , rolloutService::viewRun    , RolloutRunIdRequest.class);
+        gsonHandler.addApi("/api/rollout/run/continue", rolloutService::continueRun, RolloutContinueRequest.class);
+        gsonHandler.addApi("/api/rollout/run/stop"    , rolloutService::stopRun    , RolloutRunIdRequest.class);
+        gsonHandler.addApi("/api/rollout/run/resume"  , rolloutService::resume     , RolloutRunIdRequest.class);
+        gsonHandler.addApi("/api/rollout/runs"        , rolloutService::runs       , RolloutRunsRequest.class);
 
     }
 }

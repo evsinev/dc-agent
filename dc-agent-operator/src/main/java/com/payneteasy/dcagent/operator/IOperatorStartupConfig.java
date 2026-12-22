@@ -74,4 +74,17 @@ public interface IOperatorStartupConfig extends IJettyStartupParameters {
     int backupKeepCount();
     //endregion
 
+    //region rollouts
+    /**
+     * History of rollout runs and the marks of services they have left stopped or not restarted.
+     * Must survive a restart of the operator.
+     */
+    @AStartupParameter(name = "ROLLOUT_RUNS_DIR", value = "./target/dc-operator-rollouts")
+    File rolloutRunsDir();
+
+    /** How many runs to keep: that many one-off ones and that many of rollouts from git. */
+    @AStartupParameter(name = "ROLLOUT_RUNS_KEEP", value = "200")
+    int rolloutRunsKeep();
+    //endregion
+
 }

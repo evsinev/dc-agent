@@ -11,6 +11,8 @@ import com.payneteasy.dcagent.operator.service.appview.model.AppStatusType;
 import com.payneteasy.dcagent.operator.service.appview.model.AppViewResult;
 import com.payneteasy.dcagent.operator.service.config.IOperatorConfigService;
 import com.payneteasy.dcagent.operator.service.config.model.TAgentHost;
+import com.payneteasy.dcagent.operator.service.gate.OperatorGate;
+import com.payneteasy.dcagent.operator.service.rollout.manual.ManualChanges;
 import com.payneteasy.dcagent.operator.service.taskcreate.ITaskCreateService;
 import org.junit.Test;
 
@@ -59,7 +61,7 @@ public class AppViewServiceImplTest {
             }
             throw new UnsupportedOperationException(m.getName());
         });
-        return new AppViewServiceImpl(send, config, app, taskCreate);
+        return new AppViewServiceImpl(send, config, app, taskCreate, new ManualChanges(new OperatorGate(), null, null, null, null));
     }
 
     private static AppViewRequest request() {
