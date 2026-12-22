@@ -57,9 +57,17 @@ public class KeysMigrationTest {
 
         KeysMigration.Change change = KeysMigration.migrate(SOURCE, config);
 
-        assertThat(change.problem()).contains("plaintext");
+        assertThat(change.problem()).contains("not hashed yet", "hashes them itself at its next start");
         assertThat(change.migrated()).isNull();
         assertThat(change.report()).doesNotContain("plain-key");
+    }
+
+    @Test
+    public void a_malformed_hash_is_named_as_such() {
+        KeysMigration.Change change = KeysMigration.migrate(SOURCE, json("{\"type\":\"ZIP_ARCHIVE\",\"apiKeys\":{\"sha256:abc123\":\"ci\"},\"dir\":\"/opt/site\"}"));
+
+        assertThat(change.problem()).contains("not sha256: + 64").doesNotContain("next start");
+        assertThat(change.report()).doesNotContain("abc123");
     }
 
     @Test

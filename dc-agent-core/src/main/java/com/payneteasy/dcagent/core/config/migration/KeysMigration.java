@@ -107,8 +107,13 @@ public class KeysMigration {
         Set<String>  names   = new HashSet<>();
         List<String> renamed = new ArrayList<>();
         for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+            if (ApiKeyHash.isPlaintext(entry.getKey())) {
+                return new Change(aSource, name, aObject, null, 0, "its keys are not hashed yet; the agent hashes them itself at its next start."
+                        + " This command is only for moving hashed apiKeys to the keys format, e.g. to add a GitLab token");
+            }
             if (!ApiKeyHash.isHashed(entry.getKey())) {
-                return new Change(aSource, name, aObject, null, 0, "has a plaintext or malformed key; hash it first (start the agent once, or dc-agent hash-key)");
+                return new Change(aSource, name, aObject, null, 0, "an apiKeys entry starts with sha256: but is not sha256: + 64 lowercase hex;"
+                        + " put the output of dc-agent hash-key there");
             }
             if (!entry.getValue().isJsonPrimitive() || !entry.getValue().getAsJsonPrimitive().isString()) {
                 return new Change(aSource, name, aObject, null, 0, "an apiKeys owner is not a string; fix the config first");
