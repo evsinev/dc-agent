@@ -2,18 +2,31 @@ package com.payneteasy.dcagent.operator.service.rollout.agent;
 
 import com.payneteasy.dcagent.core.remote.agent.controlplane.IDcAgentControlPlaneRemoteService;
 import com.payneteasy.dcagent.core.remote.agent.controlplane.messages.ServiceActionResponse;
+import com.payneteasy.dcagent.core.remote.agent.controlplane.messages.ServiceViewResponse;
 import com.payneteasy.dcagent.core.remote.agent.controlplane.model.ServiceActionType;
+import com.payneteasy.dcagent.core.remote.agent.controlplane.model.ServiceInfoItem;
+import com.payneteasy.dcagent.core.remote.agent.controlplane.model.ServiceStateType;
+import com.payneteasy.dcagent.core.remote.agent.controlplane.model.ServiceStatus;
+import com.payneteasy.dcagent.core.task.send.SendTaskResult;
 import com.payneteasy.dcagent.operator.service.config.IOperatorConfigService;
 import com.payneteasy.dcagent.operator.service.config.model.TAgentHost;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.AppTarget;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceAddress;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.TaskArchive;
 import org.junit.Test;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
@@ -25,6 +38,7 @@ public class RolloutAgentImplTest {
     private String             url        = "http://a";
     private String             nextUrl    = "http://a";
     private RuntimeException   failure;
+    private int                taskStatus = 200;
 
     @SuppressWarnings("unchecked")
     private static <T> T proxy(Class<T> aType, InvocationHandler aHandler) {
@@ -44,11 +58,17 @@ public class RolloutAgentImplTest {
             if (failure != null) {
                 throw failure;
             }
-            return ServiceActionResponse.builder().build();
+            return switch (method.getName()) {
+                case "viewService" -> ServiceViewResponse.builder()
+                        .serviceInfo(ServiceInfoItem.builder().status(ServiceStatus.builder().state(ServiceStateType.UP).build()).build())
+                        .lastLogLines("connecting with CP-TOKEN")
+                        .build();
+                default -> ServiceActionResponse.builder().build();
+            };
         });
     }
 
-    private final RolloutAgentImpl agent = new RolloutAgentImpl(null, proxy(IOperatorConfigService.class, (proxy, method, args) -> switch (method.getName()) {
+    private final RolloutAgentImpl agent = new RolloutAgentImpl(aTask -> SendTaskResult.builder().statusCode(taskStatus).text("  key: TASK-TOKEN").build(), proxy(IOperatorConfigService.class, (proxy, method, args) -> switch (method.getName()) {
         case "findAgentHost" -> Optional.of(readHost());
         case "agentClient"   -> client(args[0] instanceof TAgentHost host ? host : readHost());
         default              -> throw new UnsupportedOperationException(method.getName());
@@ -79,5 +99,27 @@ public class RolloutAgentImplTest {
 
         failure = new IllegalStateException("connection refused");
         assertThat(refused()).hasCause(failure);
+    }
+
+    @Test
+    public void tokens_do_not_get_into_the_history() {
+        AppTarget target = new AppTarget("api-1", "api", "host-1", "http://a", archive());
+
+        assertThat(agent.view(SERVICE).lastLogLines()).isEqualTo("connecting with ***");
+        assertThat(agent.check(target).normalized()).contains("key: ***").doesNotContain("TASK-TOKEN");
+
+        taskStatus = 500;
+        assertThat(catchThrowableOfType(RolloutAgentException.class, () -> agent.check(target))).hasMessageContaining("key: ***").hasMessageNotContaining("TASK-TOKEN");
+    }
+
+    private static TaskArchive archive() {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("dc-docker.yml"));
+            zip.write("name: api-svc\n".getBytes(UTF_8));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return TaskArchive.read(bytes.toByteArray());
     }
 }

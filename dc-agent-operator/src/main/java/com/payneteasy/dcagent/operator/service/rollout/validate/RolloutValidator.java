@@ -27,7 +27,7 @@ public class RolloutValidator {
     public RolloutValidation validate(String aFile, String aYaml) {
         RolloutParseResult parsed = parser.parse(aYaml);
         if (!parsed.isValid()) {
-            return new RolloutValidation(aFile, false, parsed.title(), parsed.problems(), List.of(), List.of(), null);
+            return new RolloutValidation(aFile, false, parsed.title(), resolver.allProblems(parsed), List.of(), List.of(), null);
         }
 
         ResolvedRollout      resolved = resolver.resolve(parsed.definition());

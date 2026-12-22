@@ -9,6 +9,7 @@ import com.payneteasy.dcagent.operator.service.rollout.yaml.ActivationSettings;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutDefinition;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutDurations;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutParser;
+import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutParseResult;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutProblem;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutStep;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutStepType;
@@ -19,6 +20,7 @@ import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -35,6 +37,9 @@ import java.util.function.Function;
  */
 public class RolloutResolver {
 
+    /** All previews kept for a run take several times as much, see PreviewCache. */
+    private static final long MAX_ARCHIVES = 64L * 1024 * 1024;
+
     public static final Duration DEFAULT_TIMEOUT = Duration.ofMinutes(2);
 
     private static final Set<TaskType> DOCKER_TYPES = EnumSet.of(TaskType.DOCKER, TaskType.DOCKER_PUSH, TaskType.DOCKER_CHECK);
@@ -42,9 +47,15 @@ public class RolloutResolver {
     private final IAppService                            appService;
     private final ITaskCreateService                     taskCreateService;
     private final Function<String, Optional<TAgentHost>> hosts;
+    private final long maxArchives;
 
     /** @param aHosts {@code null} — there is no operator config, hosts are not checked */
     public RolloutResolver(IAppService aAppService, ITaskCreateService aTaskCreateService, Function<String, Optional<TAgentHost>> aHosts) {
+        this(aAppService, aTaskCreateService, aHosts, MAX_ARCHIVES);
+    }
+
+    RolloutResolver(IAppService aAppService, ITaskCreateService aTaskCreateService, Function<String, Optional<TAgentHost>> aHosts, long aMaxArchives) {
+        maxArchives       = aMaxArchives;
         appService        = aAppService;
         taskCreateService = aTaskCreateService;
         hosts             = aHosts;
@@ -52,6 +63,20 @@ public class RolloutResolver {
 
     public ResolvedRollout resolve(RolloutDefinition aDefinition) {
         return new Resolving(aDefinition).resolve();
+    }
+
+    /**
+     * Problems of a file that could not be parsed, with those of the steps that could be read, so
+     * that they are fixed in one go. Settings are not looked at: they may be what is broken.
+     */
+    public List<RolloutProblem> allProblems(RolloutParseResult aParsed) {
+        Resolving resolving = new Resolving(new RolloutDefinition(aParsed.title(), null, ActivationSettings.EMPTY, Map.of(), Map.of(), aParsed.steps()));
+        resolving.resolveTargets();
+        resolving.checkSameService();
+        List<RolloutProblem> all = new ArrayList<>(aParsed.problems());
+        all.addAll(resolving.problems);
+        all.sort(Comparator.comparingInt(RolloutProblem::line));
+        return all;
     }
 
     /** One rollout: collects targets, problems and warnings. */
@@ -62,6 +87,7 @@ public class RolloutResolver {
         private final Map<String, TaskArchive> archives = new HashMap<>();
         private final List<RolloutProblem>     problems = new ArrayList<>();
         private final List<RolloutProblem>     warnings = new ArrayList<>();
+        private long                           archivesSize;
 
         private Resolving(RolloutDefinition aDefinition) {
             definition = aDefinition;
@@ -141,8 +167,19 @@ public class RolloutResolver {
                 return archives.get(aTaskName);
             }
             TaskArchive archive = null;
+            if (archivesSize > maxArchives) {
+                archives.put(aTaskName, null);
+                return null;
+            }
             try (TempFile zip = taskCreateService.createTaskZipFile(aTaskName)) {
-                archive = TaskArchive.read(Files.readAllBytes(zip.getFile().toPath()));
+                archivesSize += zip.getFile().length();
+                if (archivesSize > maxArchives) {
+                    // a preview keeps them all until it is run
+                    problems.add(new RolloutProblem(0, "The packed tasks of this rollout take more than " + maxArchives / 1024 / 1024
+                            + " MiB together, '" + aTaskName + "' has " + zip.getFile().length() / 1024 / 1024 + " MiB; split the rollout or make the tasks smaller"));
+                } else {
+                    archive = TaskArchive.read(Files.readAllBytes(zip.getFile().toPath()));
+                }
             } catch (IOException | RuntimeException e) {
                 add(aStep, "The task '" + aTaskName + "' of '" + aStep.app() + "' cannot be sent: " + rootMessage(e));
             }

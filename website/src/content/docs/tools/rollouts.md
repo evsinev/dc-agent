@@ -46,7 +46,8 @@ A step has exactly one action:
 | `pause: "<text>"` | Waits for **Continue**; up to 1000 characters |
 | `wait: <duration>` | Waits, `1s`–`60m` |
 
-`<app>` is the name of a file in `apps/` without `.yaml`; its `taskType` must be `DOCKER`.
+`<app>` is the name of a file in `apps/` without `.yaml`; its `taskType`, when
+set, must be one of the `DOCKER` types.
 
 `activate` (only for `update`) says how the running service gets the new files:
 
@@ -55,7 +56,7 @@ A step has exactly one action:
 | `HANGUP` | files, `svc -h` | The process exits on HUP and supervise starts it again |
 | `TERMINATE` | files, `svc -t` | The process must be ended with TERM |
 | `STOP_START` | `svc -d`, files, `svc -u` | Files must not change under a running process |
-| `RELOAD` | files, `svc -h` | The **same** process rereads its files on HUP. Allowed only for changes inside `dirConfig` directories |
+| `RELOAD` | files, `svc -h` | The **same** process rereads its files on HUP. Allowed only for changes inside `dirConfig` directories; not for a file there that is also mounted by itself |
 
 `verify` says when a step is done:
 
@@ -68,7 +69,7 @@ A setting of a step wins over `tasks`, `tasks` over `defaults`. There is no defa
 and `verify.stable`: a rollout without them is refused.
 
 Durations are written as `45s`, `2m` or `1m30s`. The file is at most 32 KiB. Unknown and repeated
-keys are errors. `verify.log` and `verify.http` do not exist yet: use a `pause` and look at the app.
+keys are errors. The packed tasks of one rollout may take 64 MiB together. `verify.log` and `verify.http` do not exist yet: use a `pause` and look at the app.
 
 ### Several kinds of apps
 
@@ -92,12 +93,13 @@ steps:
 - The preview runs `DOCKER_CHECK` for every app and looks at every service. It writes nothing on the
   hosts and sends no signals; an agent may download artifacts of `fetchUrl` volumes for the check.
 - **Run** executes the preview that is on the screen: the same files, the same hosts, the same
-  settings. It is valid for 30 minutes and is used once. A new commit in the working copy makes it
+  settings. What a `fetchUrl` volume downloads is not a part of the preview: keep such URLs immutable.
+  It is valid for 30 minutes and is used once. A new commit in the working copy makes it
   invalid.
 - Right before a step the operator checks the app again. If the host or the service is not what the
   preview showed, the run stops before it changes anything.
 - The first failure ends the run. Nothing is rolled back, and a stopped service is not started by
-  itself. **Continue** on the run page offers the rest as a new one-off rollout with its own preview.
+  itself. **Preview the rest** on the run page opens what is left as a one-off rollout with its own preview.
 - A push from the App page is refused when the operator cannot write its note that a restart is needed.
 - One rollout runs at a time. While it runs, `git pull` and manual push and signals for its services
   are refused.
@@ -108,7 +110,7 @@ steps:
 
 | Status | Meaning |
 | --- | --- |
-| `OK` | Every host matches its task |
+| `OK` | Every host has answered, and an update would change nothing |
 | `DRIFT` | An update would change files, "2 of 5" |
 | `RESTART PENDING` | Files are written, but no restart was confirmed after that; also after a push from the App page |
 | `STOPPED BY ROLLOUT` | A rollout stopped a service and did not start it |
@@ -122,7 +124,7 @@ is seen too; a restart made on the host itself is not.
 
 ## One-off rollouts
 
-Paste a YAML on **Rollouts → One-off**, or open a link with it:
+Paste a YAML on **Rollouts → One-off rollout**, or open a link with it:
 
 ```text
 https://<operator>/dc-operator/rollouts/one-off#y=<base64url of the YAML, UTF-8, no padding>
@@ -173,7 +175,8 @@ Exit codes: `0` no problems, `1` there are problems, `2` wrong arguments.
 }
 ```
 
-All problems are reported at once. For a valid rollout `steps` holds the host, the service and the
+All problems that can be found are reported at once; a missing `activate` or `stable` only when the file
+itself has the right form. For a valid rollout `steps` holds the host, the service and the
 merged settings of every step, and `oneOffPath` the path of its one-off link: add the address of the
 operator in front of it.
 
@@ -190,7 +193,7 @@ All of them are `POST` with a JSON body under `/dc-operator/api/`:
 
 | Path | Body | Purpose |
 | --- | --- | --- |
-| `rollout/list` | `{}` | Rollouts of the repository, the active run, services that one-off runs left unfinished |
+| `rollout/list` | `{}` | Rollouts of the repository, the active run, what one-off runs left unfinished |
 | `rollout/status/` | `{"name"}` | Status of one rollout; asks its agents |
 | `rollout/validate` | `{"yaml"}` | Check a YAML without asking agents |
 | `rollout/preview` | `{"name"}` or `{"yaml"}` | What would change; `previewId` for a run |

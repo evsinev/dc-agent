@@ -235,7 +235,8 @@ public class RolloutPlanner {
         private static boolean isSeenByRunningContainer(CheckOperation aOperation, AppTarget aTarget) {
             return aOperation.type() == CheckOperationType.CHANGE_ATTRIBUTES && aOperation.path().startsWith("/")
                     && !aOperation.path().endsWith("/run")
-                    || aTarget.archive().configDirs().stream().anyMatch(it -> aOperation.path().startsWith(it + "/"));
+                    || aTarget.archive().configDirs().stream().anyMatch(it -> aOperation.path().startsWith(it + "/"))
+                    && !aTarget.archive().isMountedAlone(aOperation.path());
         }
 
         /** The report of the app; {@code null} with a problem when it cannot be relied on. */

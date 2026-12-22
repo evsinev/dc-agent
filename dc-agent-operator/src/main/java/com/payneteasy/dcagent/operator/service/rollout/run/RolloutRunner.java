@@ -76,7 +76,7 @@ class RolloutRunner {
 
     private StepResult executeStep(PlannedStep aStep, int aIndex) {
         return switch (aStep.step().type()) {
-            case PAUSE  -> pause(aStep, aIndex);
+            case PAUSE  -> pause(aIndex);
             case WAIT   -> waitTime(aStep, aIndex);
             case STOP   -> stop(aStep, aIndex);
             case UPDATE -> update(aStep, aIndex);
@@ -86,7 +86,7 @@ class RolloutRunner {
 
     //region pause and wait
 
-    private StepResult pause(PlannedStep aStep, int aIndex) {
+    private StepResult pause(int aIndex) {
         run.paused(aIndex);
         while (!control.isContinued(aIndex)) {
             control.sleep(POLL_MS);

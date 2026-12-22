@@ -42,6 +42,9 @@ public class FakeAgent implements IRolloutAgent {
     public volatile Consumer<String> onCheck     = it -> { };
     public volatile Consumer<String> onView      = it -> { };
 
+    /** Hosts that do not tell since when the service is in its state. */
+    public final Set<String>         timeless    = Collections.synchronizedSet(new HashSet<>());
+
     private final Map<String, Process> processes = new HashMap<>();
     private final TestClock            clock;
     private long                       nextPid   = 100;
@@ -113,7 +116,7 @@ public class FakeAgent implements IRolloutAgent {
                     ? new Process(process.pid + 10_000 + second, process.when + second * 1000, true)
                     : new Process(0, process.when + second * 1000, true);
         }
-        return new ServiceSnapshot(process.pid > 0 ? ServiceStateType.UP : ServiceStateType.DOWN_NORMALLY_UP, null, true, process.pid, process.when
+        return new ServiceSnapshot(process.pid > 0 ? ServiceStateType.UP : ServiceStateType.DOWN_NORMALLY_UP, null, true, process.pid, timeless.contains(aService.host()) ? 0 : process.when
                 , "log of " + aService.host());
     }
 

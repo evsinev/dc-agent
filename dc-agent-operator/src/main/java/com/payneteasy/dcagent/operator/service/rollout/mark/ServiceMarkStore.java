@@ -95,6 +95,13 @@ public class ServiceMarkStore {
                 , mark.pending(), mark.pendingSince(), false, 0, false, mark.runId()));
     }
 
+    /** {@link #clearStopped} for a decision made some time ago: not if anybody has written the mark since. */
+    public synchronized void clearStoppedIfSame(ServiceMark aMark) {
+        if (aMark.equals(load().get(aMark.key()))) {
+            clearStopped(aMark.key());
+        }
+    }
+
     private synchronized void update(ServiceAddress aService, String aAppName, UnaryOperator<ServiceMark> aChange) {
         ServiceMark current = load().get(aService.key());
         ServiceMark base    = current != null ? current : new ServiceMark(aService.key().agentUrl(), aService.serviceName(), aService.host(), aAppName

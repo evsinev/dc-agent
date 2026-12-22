@@ -31,7 +31,8 @@ public record ServiceSnapshot(ServiceStateType state, ServiceErrorType error, bo
     }
 
     private boolean isKnown() {
-        return error == null && state != null && superviseRunning;
+        // without the time a stopped service looks like a crashing one, and the same process like a new one
+        return error == null && state != null && superviseRunning && when > 0;
     }
 
     public String describe() {
@@ -41,6 +42,6 @@ public record ServiceSnapshot(ServiceStateType state, ServiceErrorType error, bo
         if (state == null) {
             return "no state";
         }
-        return state + (superviseRunning ? "" : ", supervise is not running") + (pid > 0 ? ", pid " + pid : "");
+        return state + (superviseRunning ? "" : ", supervise is not running") + (when > 0 ? "" : ", since when is not known") + (pid > 0 ? ", pid " + pid : "");
     }
 }

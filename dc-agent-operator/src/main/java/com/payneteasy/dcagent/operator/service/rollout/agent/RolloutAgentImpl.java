@@ -62,27 +62,30 @@ public class RolloutAgentImpl implements IRolloutAgent {
                 throw new RolloutAgentException(aTarget.host() + " answered " + result.getStatusCode() + " to " + aType + ": "
                         + shorten(withoutTokens(result.getText(), agent)));
             }
-            return result.getText();
+            return withoutTokens(result.getText(), agent);
         });
     }
 
     @Override
     public ServiceSnapshot view(ServiceAddress aService) {
-        ServiceViewResponse response = call(aService, agent -> configService.agentClient(agent).viewService(ServiceViewRequest.builder()
-                .serviceName(aService.serviceName())
-                .build()));
-        ServiceStatus status = response.getServiceInfo() == null ? null : response.getServiceInfo().getStatus();
-        if (status == null) {
-            throw new RolloutAgentException(aService.host() + " did not tell the status of " + aService.serviceName());
-        }
-        return new ServiceSnapshot(
-                  status.getState()
-                , status.getError()
-                , status.getSuperviseState() == SuperviseState.SUPERVISE_RUNNING
-                , status.getPid()
-                , status.getWhen() == null ? 0 : status.getWhen().getTime()
-                , response.getLastLogLines()
-        );
+        return call(aService, agent -> {
+            ServiceViewResponse response = configService.agentClient(agent).viewService(ServiceViewRequest.builder()
+                    .serviceName(aService.serviceName())
+                    .build());
+            ServiceStatus status = response.getServiceInfo() == null ? null : response.getServiceInfo().getStatus();
+            if (status == null) {
+                throw new RolloutAgentException(aService.host() + " did not tell the status of " + aService.serviceName());
+            }
+            return new ServiceSnapshot(
+                      status.getState()
+                    , status.getError()
+                    , status.getSuperviseState() == SuperviseState.SUPERVISE_RUNNING
+                    , status.getPid()
+                    , status.getWhen() == null ? 0 : status.getWhen().getTime()
+                    // it stays in the history of runs
+                    , withoutTokens(response.getLastLogLines(), agent)
+            );
+        });
     }
 
     @Override

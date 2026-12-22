@@ -112,10 +112,10 @@ public class RolloutServiceImpl implements IRolloutService {
 
     @Override
     public RolloutListResponse list(VoidRequest aRequest) {
-        return readable(() -> doList(aRequest));
+        return readable(this::doList);
     }
 
-    private RolloutListResponse doList(VoidRequest aRequest) {
+    private RolloutListResponse doList() {
         List<RunSummary> history = runs.list();
         return gate.readRepository(() -> new RolloutListResponse(
                   repoDirs.get(repoDirs.size() - 1)
@@ -124,6 +124,7 @@ public class RolloutServiceImpl implements IRolloutService {
                 , files.ignoredFiles()
                 , history.stream().filter(it -> it.status().isActive()).findFirst().orElse(null)
                 , unfinished(history)
+                , interrupted(history)
         ));
     }
 
@@ -134,6 +135,15 @@ public class RolloutServiceImpl implements IRolloutService {
                 : List.of();
         RunSummary lastRun = aHistory.stream().filter(it -> aName.equals(it.name())).findFirst().orElse(null);
         return new RolloutListResponse.Item(aName, parsed.title(), apps, lastRun);
+    }
+
+    /** Its services may all be in order, so no mark tells that the rest of it was never done. A later one-off run answers for it. */
+    private static RunSummary interrupted(List<RunSummary> aHistory) {
+        return aHistory.stream()
+                .filter(RunSummary::isOneOff)
+                .findFirst()
+                .filter(it -> it.status() == RunStatus.INTERRUPTED)
+                .orElse(null);
     }
 
     private List<UnfinishedService> unfinished(List<RunSummary> aHistory) {
@@ -183,7 +193,8 @@ public class RolloutServiceImpl implements IRolloutService {
         }
 
         Set<String>           updated = apps(loaded.rollout, RolloutStepType.UPDATE);
-        Map<String, AppCheck> checks  = calls.checkShared(targets.stream().filter(it -> updated.contains(it.appName())).toList(), loaded.version());
+        // also of apps that are only stopped or started: OK must not hide a host that does not answer
+        Map<String, AppCheck> checks  = calls.checkShared(targets, loaded.version());
         List<String>          errors  = new ArrayList<>();
         checks.forEach((app, check) -> {
             if (check.error() != null) {
@@ -193,10 +204,10 @@ public class RolloutServiceImpl implements IRolloutService {
             }
         });
         if (!errors.isEmpty()) {
-            return new RolloutStatusResponse(RolloutStatusType.ERROR, String.join("\n", errors), 0, checks.size());
+            return new RolloutStatusResponse(RolloutStatusType.ERROR, String.join("\n", errors), 0, updated.size());
         }
-        int drift = (int) checks.values().stream().filter(it -> it.report().hasChanges()).count();
-        return new RolloutStatusResponse(drift > 0 ? RolloutStatusType.DRIFT : RolloutStatusType.OK, null, drift, checks.size());
+        int drift = (int) updated.stream().filter(it -> checks.get(it).report().hasChanges()).count();
+        return new RolloutStatusResponse(drift > 0 ? RolloutStatusType.DRIFT : RolloutStatusType.OK, null, drift, updated.size());
     }
 
     /** Somebody may have started it on the host itself. */
@@ -211,7 +222,7 @@ public class RolloutServiceImpl implements IRolloutService {
         if (aMark.pending() == null) {
             marks.clearIfSame(aMark);
         } else {
-            marks.clearStopped(aMark.key());
+            marks.clearStoppedIfSame(aMark);
         }
         return false;
     }
@@ -306,7 +317,7 @@ public class RolloutServiceImpl implements IRolloutService {
         RolloutParseResult parsed = parser.parse(aYaml);
         loaded.title = parsed.title();
         if (!parsed.isValid()) {
-            loaded.problems = parsed.problems();
+            loaded.problems = resolver.allProblems(parsed);
             return loaded;
         }
         String commit = parsed.definition().requiredCommit();

@@ -207,4 +207,24 @@ public class CheckRolloutCommandTest {
 
         assertThat(out.toString(UTF_8)).contains("there is no git history here").doesNotContain(folder.getRoot().getPath());
     }
+
+    @Test
+    public void a_broken_step_does_not_hide_what_is_wrong_with_its_app() {
+        int code = run("""
+                title: test
+                steps:
+                  - update: api-11
+                    activating: HANGUP
+                  - update: api-2
+                    activate: hup
+                  - stop: api-22
+                """, "--json", "-");
+
+        assertThat(code).isEqualTo(1);
+        assertThat(problems(0)).hasSize(4)
+                .anyMatch(it -> it.startsWith("3: No app 'api-11'") && it.contains("api-1"))
+                .anyMatch(it -> it.startsWith("4: Unknown key 'activating'"))
+                .anyMatch(it -> it.startsWith("6: ") && it.contains("activate"))
+                .anyMatch(it -> it.startsWith("7: No app 'api-22'"));
+    }
 }

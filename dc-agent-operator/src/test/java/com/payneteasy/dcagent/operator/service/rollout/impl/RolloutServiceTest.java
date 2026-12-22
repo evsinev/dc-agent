@@ -56,6 +56,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -493,6 +494,112 @@ public class RolloutServiceTest {
         agent.checks.put("host-1", change("/service/api-svc/run"));
 
         assertThat(problems(preview(HEAD + "steps:\n  - update: api-1\n    activate: RELOAD\n"))).hasSize(1).allMatch(it -> it.contains("/service/api-svc/run"));
+    }
+
+    @Test
+    public void reload_is_refused_for_a_file_that_is_also_mounted_by_itself() throws Exception {
+        repo.file("tasks/api/dc-docker.yml", """
+                name: api-svc
+                directories: { sourceBaseDir: /opt/api, destinationBaseDir: /app }
+                volumes:
+                  - dirConfig: { source: ./conf, destination: ./conf }
+                  - fileConfig: { source: /opt/api/conf/app.yaml, destination: /etc/app.yaml }
+                """);
+        repo.commit("a second mount");
+        agent.checks.put("host-1", configChange("api"));
+
+        assertThat(problems(preview(HEAD + "steps:\n  - update: api-1\n    activate: RELOAD\n"))).hasSize(1).allMatch(it -> it.contains("/opt/api/conf/app.yaml"));
+    }
+
+    @Test
+    public void an_answer_without_the_time_proves_nothing() throws Exception {
+        // the same process, but its answer looks different
+        agent.reloading.add("host-1");
+        agent.checks.put("host-1", configChange("api"));
+        RolloutPreviewResponse preview = preview(HEAD + "steps:\n  - update: api-1\n");
+        agent.before = it -> {
+            if (it.startsWith("svc")) {
+                agent.timeless.add("host-1");
+            }
+        };
+
+        RunRecord run = finish(startRun(preview));
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
+        assertThat(mark(1).orElseThrow().pending()).isEqualTo(PendingType.RESTART);
+
+        // nor is a service without a process a stopped one
+        agent.stopped("host-2");
+        agent.timeless.add("host-2");
+        assertThat(problems(preview(HEAD + "steps:\n  - update: api-2\n  - start: api-2\n"))).anyMatch(it -> it.contains("Cannot work with the service"));
+    }
+
+    @Test
+    public void a_status_that_is_late_does_not_clear_a_newer_stop() {
+        marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
+        marks.markStopped(address(1), "api-1", true, "old", clock.now());
+        AtomicBoolean isNew = new AtomicBoolean();
+        agent.onView = it -> {
+            if (isNew.compareAndSet(false, true)) {
+                marks.markStopped(address(1), "api-1", true, "new", clock.now());
+            }
+        };
+
+        status();
+
+        assertThat(mark(1).orElseThrow().stopped()).isTrue();
+        assertThat(mark(1).orElseThrow().runId()).isEqualTo("new");
+        // and without anybody else it is cleared
+        status();
+        assertThat(mark(1).orElseThrow().stopped()).isFalse();
+    }
+
+    @Test
+    public void ok_is_said_only_when_every_host_has_answered() throws Exception {
+        repo.rollout("restart", HEAD + "steps:\n  - stop: api-1\n  - start: api-1\n");
+        repo.commit("restart");
+        assertThat(service.status(new RolloutNameRequest("restart"))).isEqualTo(new RolloutStatusResponse(RolloutStatusType.OK, null, 0, 0));
+
+        // files that this rollout does not bring are not its drift
+        agent.checks.put("host-1", configChange("api"));
+        assertThat(service.status(new RolloutNameRequest("restart")).status()).isEqualTo(RolloutStatusType.OK);
+
+        agent.unreachable.add("host-1");
+        assertThat(service.status(new RolloutNameRequest("restart")).status()).isEqualTo(RolloutStatusType.ERROR);
+    }
+
+    @Test
+    public void an_interrupted_one_off_run_is_listed_until_the_next_one() throws Exception {
+        agent.checks.put("host-1", configChange("api"));
+        agent.checks.put("host-2", configChange("api"));
+        String id = startRun(preview(HEAD + "steps:\n  - update: api-1\n  - pause: look\n  - update: api-2\n"));
+        await(id, it -> it.getStatus() == RunStatus.PAUSED);
+        assertThat(service.list(VoidRequest.VOID_REQUEST).interrupted()).isNull();
+        ServiceMarkStore oldMarks = marks;
+        RolloutRuns      oldRuns  = runs;
+        start();
+
+        assertThat(oldMarks.all()).as("every updated service is in order").isEmpty();
+        assertThat(service.list(VoidRequest.VOID_REQUEST).unfinished()).isEmpty();
+        assertThat(service.list(VoidRequest.VOID_REQUEST).interrupted().runId()).isEqualTo(id);
+        oldRuns.stopRun(id);
+    }
+
+    @Test
+    public void a_repeated_signal_prolongs_the_watch() {
+        List<Runnable> watchers = new ArrayList<>();
+        ManualChanges  changes  = new ManualChanges(gate, marks, agent, clock, watchers::add);
+        agent.reloading.add("host-1");
+        marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
+        Runnable hangup = () -> agent.signal(address(1), ServiceActionType.HANGUP);
+        changes.signal(address(1), ServiceActionType.HANGUP, hangup);
+        clock.sleep(100_000);
+        changes.signal(address(1), ServiceActionType.HANGUP, hangup);
+        long second = clock.now();
+
+        watchers.get(0).run();
+
+        assertThat(clock.now()).isGreaterThanOrEqualTo(second + 120_000);
     }
 
     @Test

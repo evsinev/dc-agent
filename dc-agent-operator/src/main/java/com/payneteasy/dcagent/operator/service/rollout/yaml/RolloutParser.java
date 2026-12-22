@@ -118,13 +118,13 @@ public class RolloutParser {
 
             List<RolloutStep> steps = parseSteps(aRoot, keys.get(STEPS));
             if (!problems.isEmpty()) {
-                return invalid(title);
+                return new RolloutParseResult(null, title, problems, steps);
             }
-            return new RolloutParseResult(new RolloutDefinition(title, commit, defaults, tasks, taskLines, steps), title, List.of());
+            return new RolloutParseResult(new RolloutDefinition(title, commit, defaults, tasks, taskLines, steps), title, List.of(), steps);
         }
 
         private RolloutParseResult invalid(String aTitle) {
-            return new RolloutParseResult(null, aTitle, problems);
+            return new RolloutParseResult(null, aTitle, problems, List.of());
         }
 
         private String parseTitle(Node aRoot, Entry aTitle) {

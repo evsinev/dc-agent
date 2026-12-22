@@ -39,6 +39,9 @@ public class TaskArchiveTest {
 
         assertThat(archive.serviceName()).isEqualTo("api-7");
         assertThat(archive.configDirs()).containsExactly("/opt/api/conf");
+        assertThat(archive.isMountedAlone("/opt/api/one.yaml")).isTrue();
+        assertThat(archive.isMountedAlone("/opt/api//./one.yaml")).isTrue();
+        assertThat(archive.isMountedAlone("/opt/api/conf/one.yaml")).isFalse();
     }
 
     @Test

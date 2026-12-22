@@ -4,6 +4,7 @@ import com.payneteasy.dcagent.core.config.model.docker.DockerVolume;
 import com.payneteasy.dcagent.core.config.model.docker.TDocker;
 import com.payneteasy.dcagent.core.config.model.docker.TDockerBoundVariables;
 import com.payneteasy.dcagent.core.config.model.docker.volumes.DirConfigVolume;
+import com.payneteasy.dcagent.core.config.model.docker.volumes.IVolume;
 import com.payneteasy.dcagent.core.modules.docker.HandlebarProcessor;
 import com.payneteasy.dcagent.core.modules.docker.resolver.BoundVariablesResolver;
 import com.payneteasy.dcagent.core.modules.docker.resolver.ContainerMountsCheck;
@@ -14,8 +15,11 @@ import com.payneteasy.dcagent.core.yaml2json.YamlParser;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -35,11 +39,13 @@ public final class TaskArchive {
     private final byte[]       bytes;
     private final String       serviceName;
     private final List<String> configDirs;
+    private final Set<Path>    singleMounts;
 
-    private TaskArchive(byte[] aBytes, String aServiceName, List<String> aConfigDirs) {
-        bytes       = aBytes;
-        serviceName = aServiceName;
-        configDirs  = List.copyOf(aConfigDirs);
+    private TaskArchive(byte[] aBytes, String aServiceName, List<String> aConfigDirs, Set<Path> aSingleMounts) {
+        bytes        = aBytes;
+        serviceName  = aServiceName;
+        configDirs   = List.copyOf(aConfigDirs);
+        singleMounts = Set.copyOf(aSingleMounts);
     }
 
     /** @throws RuntimeException when {@code dc-docker.yml} is missing or the agent would refuse it */
@@ -60,7 +66,7 @@ public final class TaskArchive {
         String                text      = new HandlebarProcessor().processTemplate(yaml, merged == null ? List.of() : merged);
         TDocker               docker    = aParse.apply(parser, text);
         ContainerMountsCheck.checkName(docker);
-        return new TaskArchive(aZip.clone(), docker.getName(), configDirs(docker));
+        return new TaskArchive(aZip.clone(), docker.getName(), configDirs(docker), singleMounts(docker));
     }
 
     public long size() {
@@ -75,11 +81,27 @@ public final class TaskArchive {
         for (DockerVolume volume : aDocker.getVolumes()) {
             DirConfigVolume dir = volume.getDirConfig();
             if (dir != null) {
-                dirs.add(new ResolverContext(aDocker.getDirectories(), new File("/"), dir.getSource(), dir.getDestination(), null, null, null)
-                        .fullSource().getAbsolutePath());
+                dirs.add(source(aDocker, dir).getAbsolutePath());
             }
         }
         return dirs;
+    }
+
+    private static Set<Path> singleMounts(TDocker aDocker) {
+        Set<Path> mounts = new HashSet<>();
+        if (aDocker.getVolumes() != null) {
+            for (DockerVolume volume : aDocker.getVolumes()) {
+                volume.allVolumes().values().stream()
+                        .filter(it -> !(it instanceof DirConfigVolume))
+                        .forEach(it -> mounts.add(source(aDocker, it).toPath().normalize()));
+            }
+        }
+        return mounts;
+    }
+
+    private static File source(TDocker aDocker, IVolume aVolume) {
+        return new ResolverContext(aDocker.getDirectories(), new File("/"), aVolume.getSource(), aVolume.getDestination(), null, null, null)
+                .fullSource().getAbsoluteFile();
     }
 
     private static String dcDocker(byte[] aZip) {
@@ -108,5 +130,10 @@ public final class TaskArchive {
     /** Host directories that are mounted as directories: the container sees files replaced in them. */
     public List<String> configDirs() {
         return configDirs;
+    }
+
+    /** Mounted by itself, maybe also inside a mounted directory: that mount keeps the file it was started with. */
+    public boolean isMountedAlone(String aHostPath) {
+        return singleMounts.contains(Path.of(aHostPath).normalize());
     }
 }
