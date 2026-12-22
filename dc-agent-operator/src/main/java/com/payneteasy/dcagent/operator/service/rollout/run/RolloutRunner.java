@@ -264,7 +264,7 @@ class RolloutRunner {
             if (mark.stopped()) {
                 return aMessage + ". " + label + " was stopped by this rollout and may still be stopped";
             }
-            return aMessage + ". The files on " + label + " may already be new while the process is old";
+            return aMessage + ". The files on " + label + " may already be new, and no new process is confirmed";
         } catch (RuntimeException e) {
             LOG.error("Cannot read the marks", e);
             return aMessage;
