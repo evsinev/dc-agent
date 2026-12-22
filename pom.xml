@@ -110,6 +110,17 @@
                 <version>1.23.0</version>
             </dependency>
 
+            <!-- Pin the whole ASM family: truth 1.4.5 (test) declares asm 9.8, which is nearer than
+                 handlebars' asm 9.11.1 and wins at compile scope in core/operator (and the operator jar).
+                 9.11.1 fixes CVE-2026-110257..110261, CVE-2026-110263 (before 9.11) and CVE-2026-112046 (9.11). -->
+            <dependency>
+                <groupId>org.ow2.asm</groupId>
+                <artifactId>asm-bom</artifactId>
+                <version>9.11.1</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+
             <dependency>
                 <groupId>com.payneteasy.dc-agent</groupId>
                 <artifactId>dc-agent-core</artifactId>
