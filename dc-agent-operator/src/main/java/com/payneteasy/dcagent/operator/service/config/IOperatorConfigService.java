@@ -16,4 +16,7 @@ public interface IOperatorConfigService {
 
     IDcAgentControlPlaneRemoteService agentClient(String aHost);
 
+    /** A client of exactly this agent: the config may have changed since it was read. */
+    IDcAgentControlPlaneRemoteService agentClient(TAgentHost aAgent);
+
 }

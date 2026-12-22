@@ -43,6 +43,9 @@ public class ResumeYaml {
         StringBuilder     yaml  = new StringBuilder();
         String            title = aRecord.getTitle().startsWith("Continue: ") ? aRecord.getTitle() : "Continue: " + aRecord.getTitle();
         yaml.append("title: ").append(quote(title.length() > 200 ? title.substring(0, 200) : title)).append('\n');
+        if (aDefinition.requiredCommit() != null) {
+            yaml.append("requires: { commit: \"").append(aDefinition.requiredCommit()).append("\" }\n");
+        }
         if (!aDefinition.defaults().isEmpty()) {
             yaml.append("defaults: ").append(inline(aDefinition.defaults())).append('\n');
         }
@@ -82,7 +85,8 @@ public class ResumeYaml {
 
     private static void complete(String aApp, Service aService, RolloutDefinition aDefinition, List<RolloutStep> aSteps) {
         ServiceMark mark      = aService.mark();
-        boolean     isStopped = aService.state() == ServiceRunState.STOPPED;
+        // an agent that does not answer now: the mark is the best that is known, and a start must not be lost
+        boolean     isStopped = aService.state() == ServiceRunState.STOPPED || aService.state() == ServiceRunState.UNKNOWN && mark.stopped();
         int         start     = indexOf(aSteps, aApp, RolloutStepType.START);
         int         update    = indexOf(aSteps, aApp, RolloutStepType.UPDATE);
 

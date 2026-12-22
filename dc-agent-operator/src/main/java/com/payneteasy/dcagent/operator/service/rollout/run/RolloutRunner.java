@@ -2,6 +2,7 @@ package com.payneteasy.dcagent.operator.service.rollout.run;
 
 import com.payneteasy.dcagent.core.remote.agent.controlplane.model.ServiceActionType;
 import com.payneteasy.dcagent.operator.service.checktext.CheckReport;
+import com.payneteasy.dcagent.operator.service.error.ReadableException;
 import com.payneteasy.dcagent.operator.service.rollout.agent.IRolloutAgent;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ObservedService;
 import com.payneteasy.dcagent.operator.service.rollout.agent.RolloutAgentException;
@@ -60,12 +61,12 @@ class RolloutRunner {
             } catch (RunStoppedException e) {
                 run.stepFailed(i, RunStatus.STOPPED, whatIsLeft(step, "Stopped by the user"), null);
                 return;
-            } catch (RolloutAgentException | StepFailedException e) {
+            } catch (RolloutAgentException | StepFailedException | ReadableException e) {
                 run.stepFailed(i, RunStatus.FAILED, whatIsLeft(step, e.getMessage()), logLines(step));
                 return;
             } catch (RuntimeException e) {
                 LOG.error("The rollout run {} has failed", run.runId(), e);
-                run.stepFailed(i, RunStatus.FAILED, whatIsLeft(step, "Internal error: " + e), logLines(step));
+                run.stepFailed(i, RunStatus.FAILED, whatIsLeft(step, "Internal error, see the operator log"), logLines(step));
                 return;
             }
         }
@@ -179,6 +180,7 @@ class RolloutRunner {
 
     private void stopService(PlannedStep aStep, int aIndex) {
         ServiceAddress service = aStep.target().address();
+        control.checkStop();
         marks.markStopped(service, aStep.target().appName(), aStep.startLater(), run.runId(), control.now());
         signal(service, aIndex, ServiceActionType.DOWN);
         verifier(aIndex).waitStopped(service, aStep.settings());
@@ -186,6 +188,8 @@ class RolloutRunner {
 
     private void push(PlannedStep aStep, int aIndex, PendingType aPending) {
         AppTarget target = aStep.target();
+        // a check may take a minute: Stop pressed meanwhile must not end in a push
+        control.checkStop();
         run.progress(aIndex, "writing files");
         marks.markPending(target.address(), target.appName(), aPending, run.runId(), control.now());
         agent.push(target);

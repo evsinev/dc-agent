@@ -4,12 +4,12 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.payneteasy.dcagent.core.util.AtomicFiles;
 import com.payneteasy.dcagent.core.util.SafeFiles;
+import com.payneteasy.dcagent.operator.service.error.ReadableException;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceAddress;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceKey;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -103,11 +103,11 @@ public class ServiceMarkStore {
     }
 
     private void save(Map<ServiceKey, ServiceMark> aMarks) {
-        SafeFiles.createDirs(file.getParentFile());
         try {
+            SafeFiles.createDirs(file.getParentFile());
             AtomicFiles.replace(file.toPath(), gson.toJson(aMarks.values()).getBytes(UTF_8));
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot write " + file, e);
+        } catch (IOException | RuntimeException e) {
+            throw new ReadableException("The operator cannot write marks.json in its ROLLOUT_RUNS_DIR, where it notes which services need a restart; see its log", e);
         }
         marks = aMarks;
     }
@@ -127,7 +127,7 @@ public class ServiceMarkStore {
                     loaded.put(mark.key(), mark);
                 }
             } catch (IOException | RuntimeException e) {
-                throw new IllegalStateException("Cannot read " + file + ": it says which services still need a restart; repair or remove it", e);
+                throw new ReadableException("The operator cannot read marks.json in its ROLLOUT_RUNS_DIR: it says which services still need a restart. Repair or remove the file, see the operator log", e);
             }
         }
         marks = loaded;

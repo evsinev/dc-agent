@@ -1,5 +1,6 @@
 package com.payneteasy.dcagent.operator.service.git.impl;
 
+import com.payneteasy.dcagent.operator.service.error.ReadableException;
 import com.payneteasy.dcagent.operator.service.git.model.RepoHead;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.Status;
@@ -16,7 +17,6 @@ import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.TreeSet;
@@ -35,7 +35,7 @@ public class RepoInspector {
             RevCommit commit = walk.parseCommit(resolveHead(repository));
             return new RepoHead(commit.getName(), commit.getShortMessage(), commit.getAuthorIdent().getName(), commit.getCommitTime() * 1000L);
         } catch (IOException e) {
-            throw new UncheckedIOException("Cannot read HEAD of " + repoDir, e);
+            throw new ReadableException("The operator cannot read HEAD of its git repository; see its log", e);
         }
     }
 
@@ -55,7 +55,7 @@ public class RepoInspector {
             }
             return commits.size() == 1 && walk.isMergedInto(commits.get(0), walk.parseCommit(resolveHead(repository)));
         } catch (IOException e) {
-            throw new UncheckedIOException("Cannot look for " + aCommit + " in " + repoDir, e);
+            throw new ReadableException("The operator cannot look for commits in its git repository; see its log", e);
         }
     }
 
@@ -68,10 +68,8 @@ public class RepoInspector {
             TreeSet<String> files  = new TreeSet<>(status.getUncommittedChanges());
             files.addAll(status.getUntracked());
             return List.copyOf(files);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot read the status of " + repoDir, e);
-        } catch (GitAPIException e) {
-            throw new IllegalStateException("Cannot read the status of " + repoDir, e);
+        } catch (IOException | GitAPIException e) {
+            throw new ReadableException("The operator cannot read the status of its git repository; see its log", e);
         }
     }
 

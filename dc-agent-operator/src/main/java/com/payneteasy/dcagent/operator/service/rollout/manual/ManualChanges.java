@@ -3,6 +3,7 @@ package com.payneteasy.dcagent.operator.service.rollout.manual;
 import com.payneteasy.dcagent.core.remote.agent.controlplane.model.ServiceActionType;
 import com.payneteasy.dcagent.core.task.send.SendTaskResult;
 import com.payneteasy.dcagent.operator.service.checktext.CheckReport;
+import com.payneteasy.dcagent.operator.service.error.ReadableException;
 import com.payneteasy.dcagent.operator.service.gate.OperatorGate;
 import com.payneteasy.dcagent.operator.service.rollout.agent.IRolloutAgent;
 import com.payneteasy.dcagent.operator.service.rollout.agent.RolloutAgentException;
@@ -23,8 +24,7 @@ import java.util.function.Supplier;
 /**
  * Push from the App page and signals from the Service page. They are refused while a rollout works
  * with the service, and they keep its mark right: files pushed by hand need a restart just like
- * those of a rollout. A mark that cannot be written does not stop a manual change - it worked
- * before there were marks.
+ * those of a rollout.
  */
 public class ManualChanges {
 
@@ -58,17 +58,13 @@ public class ManualChanges {
                 return SendTaskResult.builder().statusCode(-500).text("Not pushed, the check has failed: " + e.getMessage()).build();
             }
             if (!report.isClean()) {
-                markPending(aTarget);
+                // without the mark nobody would know later that the process is older than its files
+                marks.markPending(aTarget.address(), aTarget.appName(), PendingType.RESTART, null, clock.now());
             }
             return aPush.get();
-        }
-    }
-
-    private void markPending(AppTarget aTarget) {
-        try {
-            marks.markPending(aTarget.address(), aTarget.appName(), PendingType.RESTART, null, clock.now());
-        } catch (RuntimeException e) {
-            LOG.error("Cannot mark {} as waiting for a restart", aTarget.address().label(), e);
+        } catch (ReadableException e) {
+            LOG.error("Not pushing {}", aTarget.appName(), e);
+            return SendTaskResult.builder().statusCode(-500).text("Not pushed: " + e.getMessage()).build();
         }
     }
 

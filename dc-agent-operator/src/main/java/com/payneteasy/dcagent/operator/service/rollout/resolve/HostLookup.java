@@ -2,6 +2,7 @@ package com.payneteasy.dcagent.operator.service.rollout.resolve;
 
 import com.payneteasy.dcagent.operator.service.config.IOperatorConfigService;
 import com.payneteasy.dcagent.operator.service.config.model.TAgentHost;
+import com.payneteasy.dcagent.operator.service.error.ReadableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -24,9 +25,9 @@ public class HostLookup implements Function<String, Optional<TAgentHost>> {
         try {
             return configService.findAgentHost(aHost);
         } catch (RuntimeException e) {
+            // the cause is dropped on purpose, from the log too
             LOG.error("Cannot read the operator config: {}", e.getClass().getName());
-            // without the cause on purpose
-            throw new IllegalStateException("The operator cannot read its config with hosts");
+            throw new ReadableException("The operator cannot read its config with hosts", null);
         }
     }
 }

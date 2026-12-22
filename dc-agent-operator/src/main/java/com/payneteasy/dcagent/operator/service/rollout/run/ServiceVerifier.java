@@ -14,7 +14,7 @@ import java.util.function.Consumer;
 
 /**
  * Waits for a service to get where a signal was meant to bring it. Times are the operator's own:
- * clocks of hosts are never compared with it.
+ * clocks of hosts are never compared with it. An answer that comes after the timeout proves nothing.
  */
 class ServiceVerifier {
 
@@ -51,7 +51,7 @@ class ServiceVerifier {
             } else if (when == null || when != snapshot.when()) {
                 when  = snapshot.when();
                 since = now;
-            } else if (now - since >= ServiceObserver.STOPPED_FOR_MS) {
+            } else if (now - since >= ServiceObserver.STOPPED_FOR_MS && now <= deadline) {
                 return;
             }
             if (now >= deadline) {
@@ -84,7 +84,7 @@ class ServiceVerifier {
                     current = snapshot.process();
                     since   = clock.now();
                     started++;
-                } else if (clock.now() - since >= aSettings.stable().toMillis()) {
+                } else if (clock.now() - since >= aSettings.stable().toMillis() && clock.now() <= deadline) {
                     return;
                 }
             } catch (RolloutAgentException e) {
@@ -124,7 +124,7 @@ class ServiceVerifier {
                 if (snapshot.isDown() || snapshot.isUp() && !Objects.equals(snapshot.process(), aBefore.process())) {
                     throw new StepFailedException("The process has exited after the reload instead of reading its files: " + last);
                 }
-                if (snapshot.isUp() && clock.now() - signalAt >= aSettings.stable().toMillis()) {
+                if (snapshot.isUp() && clock.now() - signalAt >= aSettings.stable().toMillis() && clock.now() <= deadline) {
                     return;
                 }
             } catch (RolloutAgentException e) {

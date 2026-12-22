@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.payneteasy.dcagent.core.util.AtomicFiles;
 import com.payneteasy.dcagent.core.util.SafeFiles;
+import com.payneteasy.dcagent.operator.service.error.ReadableException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,11 +42,11 @@ public class RunStore {
 
     public synchronized void save(RunRecord aRecord) {
         Map<String, RunSummary> all = summaries();
-        SafeFiles.createDirs(dir);
         try {
+            SafeFiles.createDirs(dir);
             AtomicFiles.replace(file(aRecord.getRunId()).toPath(), gson.toJson(aRecord).getBytes(UTF_8));
-        } catch (IOException e) {
-            throw new UncheckedIOException("Cannot write the run " + aRecord.getRunId() + " to " + dir, e);
+        } catch (IOException | RuntimeException e) {
+            throw new ReadableException("The operator cannot write the history of runs to its ROLLOUT_RUNS_DIR; see its log", e);
         }
         all.put(aRecord.getRunId(), RunSummary.of(aRecord));
     }
@@ -54,7 +55,11 @@ public class RunStore {
         if (aRunId == null || !RUN_ID.matcher(aRunId).matches() || !file(aRunId).isFile()) {
             return Optional.empty();
         }
-        return Optional.of(read(file(aRunId)));
+        try {
+            return Optional.of(read(file(aRunId)));
+        } catch (RuntimeException e) {
+            throw new ReadableException("The operator cannot read this run; see its log", e);
+        }
     }
 
     /** Newest first. */

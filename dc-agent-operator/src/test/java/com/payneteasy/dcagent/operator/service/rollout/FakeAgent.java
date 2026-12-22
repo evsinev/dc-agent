@@ -38,6 +38,10 @@ public class FakeAgent implements IRolloutAgent {
     /** Called with "push host" or "svc -h host" right before it happens. */
     public volatile Consumer<String> before      = it -> { };
 
+    /** Called at the start of every check and every view with the host. */
+    public volatile Consumer<String> onCheck     = it -> { };
+    public volatile Consumer<String> onView      = it -> { };
+
     private final Map<String, Process> processes = new HashMap<>();
     private final TestClock            clock;
     private long                       nextPid   = 100;
@@ -64,12 +68,18 @@ public class FakeAgent implements IRolloutAgent {
         processes.put(aHost, new Process(0, clock.now(), false));
     }
 
+    /** Started long ago: no need to look for a loop. */
+    public synchronized void runningForHours(String aHost) {
+        processes.put(aHost, new Process(nextPid++, clock.now() - 3_600_000, true));
+    }
+
     public synchronized boolean isRunning(String aHost) {
         return processes.get(aHost).pid > 0;
     }
 
     @Override
     public CheckReport check(AppTarget aTarget) {
+        onCheck.accept(aTarget.host());
         checkReachable(aTarget.host());
         return new CheckTextParser().parse(checks.getOrDefault(aTarget.host(), "\n"));
     }
@@ -85,7 +95,12 @@ public class FakeAgent implements IRolloutAgent {
     }
 
     @Override
-    public synchronized ServiceSnapshot view(ServiceAddress aService) {
+    public ServiceSnapshot view(ServiceAddress aService) {
+        onView.accept(aService.host());
+        return snapshot(aService);
+    }
+
+    private synchronized ServiceSnapshot snapshot(ServiceAddress aService) {
         checkReachable(aService.host());
         Process process = processes.get(aService.host());
         if (process == null) {

@@ -98,6 +98,7 @@ steps:
   preview showed, the run stops before it changes anything.
 - The first failure ends the run. Nothing is rolled back, and a stopped service is not started by
   itself. **Continue** on the run page offers the rest as a new one-off rollout with its own preview.
+- A push from the App page is refused when the operator cannot write its note that a restart is needed.
 - One rollout runs at a time. While it runs, `git pull` and manual push and signals for its services
   are refused.
 - `run` counts as started while `docker run` is still pulling an image: `stable` proves that the

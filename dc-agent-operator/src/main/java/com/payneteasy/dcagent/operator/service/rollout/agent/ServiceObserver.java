@@ -16,6 +16,7 @@ public class ServiceObserver {
     private static final int  ATTEMPTS = 3;
     /** A process that has just started may be one of a loop. */
     private static final long YOUNG_MS = 60_000;
+    private static final long GIVE_UP_MS = 30_000;
 
     private final IRolloutAgent agent;
     private final RolloutClock  clock;
@@ -25,44 +26,49 @@ public class ServiceObserver {
         clock = aClock;
     }
 
-    /** Takes {@link #STOPPED_FOR_MS} when the service has no process or a young one. Never throws. */
+    /**
+     * Takes {@link #STOPPED_FOR_MS} when the service has no process or a young one: the same answer
+     * all this time, without a failed one in between. Never throws because of an agent.
+     */
     public ObservedService observe(ServiceAddress aService) {
-        try {
-            ServiceSnapshot last  = viewWithRetries(aService);
-            // the host's clock is good enough here: a wrong one only costs a longer or a shorter look
-            boolean         isOld = last.isUp() && clock.now() - last.when() > YOUNG_MS;
-            long            since = clock.now();
-            while (!isOld && isKnown(last) && clock.now() - since < STOPPED_FOR_MS) {
-                clock.sleep(POLL_MS);
-                ServiceSnapshot next = viewWithRetries(aService);
-                if (isKnown(next) && !next.process().equals(last.process())) {
-                    return new ObservedService(ServiceRunState.RESTARTING, "restarts in a loop");
+        ServiceSnapshot last     = null;
+        long            since    = 0;
+        int             failures = 0;
+        long            deadline = clock.now() + GIVE_UP_MS;
+        while (clock.now() < deadline) {
+            ServiceSnapshot next;
+            try {
+                next     = agent.view(aService);
+                failures = 0;
+            } catch (RolloutAgentException e) {
+                last = null;
+                if (++failures == ATTEMPTS) {
+                    return ObservedService.unknown(e.getMessage());
                 }
-                last = next;
+                clock.sleep(POLL_MS);
+                continue;
             }
-            if (!isKnown(last)) {
-                return ObservedService.unknown(last.describe());
+            if (!isKnown(next)) {
+                return ObservedService.unknown(next.describe());
             }
-            return new ObservedService(last.isUp() ? ServiceRunState.RUNNING : ServiceRunState.STOPPED, last.describe());
-        } catch (RolloutAgentException e) {
-            return ObservedService.unknown(e.getMessage());
+            // the host's clock is good enough here: a wrong one only costs a longer or a shorter look
+            if (last == null && next.isUp() && clock.now() - next.when() > YOUNG_MS) {
+                return new ObservedService(ServiceRunState.RUNNING, next.describe());
+            }
+            if (last == null) {
+                since = clock.now();
+            } else if (!next.process().equals(last.process())) {
+                return new ObservedService(ServiceRunState.RESTARTING, "restarts in a loop");
+            } else if (clock.now() - since >= STOPPED_FOR_MS) {
+                return new ObservedService(next.isUp() ? ServiceRunState.RUNNING : ServiceRunState.STOPPED, next.describe());
+            }
+            last = next;
+            clock.sleep(POLL_MS);
         }
+        return ObservedService.unknown("the agent answers only now and then");
     }
 
     private static boolean isKnown(ServiceSnapshot aSnapshot) {
         return aSnapshot.isUp() || aSnapshot.isDown();
-    }
-
-    private ServiceSnapshot viewWithRetries(ServiceAddress aService) {
-        for (int attempt = 1; ; attempt++) {
-            try {
-                return agent.view(aService);
-            } catch (RolloutAgentException e) {
-                if (attempt == ATTEMPTS) {
-                    throw e;
-                }
-                clock.sleep(POLL_MS);
-            }
-        }
     }
 }

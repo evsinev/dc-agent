@@ -87,9 +87,9 @@ class RolloutRun {
     }
 
     /** The runner itself has failed. */
-    synchronized void crashed(Throwable aError) {
+    synchronized void crashed() {
         if (record.getStatus().isActive()) {
-            finish(RunStatus.FAILED, "Internal error: " + aError);
+            finish(RunStatus.FAILED, "Internal error, see the operator log");
         }
     }
 

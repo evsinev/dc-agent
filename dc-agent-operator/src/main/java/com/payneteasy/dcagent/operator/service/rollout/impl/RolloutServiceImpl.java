@@ -2,6 +2,7 @@ package com.payneteasy.dcagent.operator.service.rollout.impl;
 
 import com.payneteasy.apiservlet.VoidRequest;
 import com.payneteasy.dcagent.operator.service.command.error.CommandApiError;
+import com.payneteasy.dcagent.operator.service.error.ReadableException;
 import com.payneteasy.dcagent.operator.service.gate.OperatorGate;
 import com.payneteasy.dcagent.operator.service.git.impl.RepoInspector;
 import com.payneteasy.dcagent.operator.service.git.model.RepoHead;
@@ -374,7 +375,7 @@ public class RolloutServiceImpl implements IRolloutService {
 
     @Override
     public RolloutRunResponse viewRun(RolloutRunIdRequest aRequest) {
-        return new RolloutRunResponse(findRun(aRequest.runId()), clock.now());
+        return readable(() -> new RolloutRunResponse(findRun(aRequest.runId()), clock.now()));
     }
 
     @Override
@@ -427,14 +428,14 @@ public class RolloutServiceImpl implements IRolloutService {
 
     //endregion
 
-    /** Without this the user would see only "Unknown error". */
+    /** Errors made to be read are shown; the others may quote anything, they are only in the log. */
     private static <T> T readable(Supplier<T> aCall) {
         try {
             return aCall.get();
         } catch (ApiErrorException e) {
             throw e;
-        } catch (RuntimeException e) {
-            throw new ApiErrorException(CommandApiError.of(500, e.getMessage() != null ? e.getMessage() : e.toString()), e);
+        } catch (ReadableException e) {
+            throw new ApiErrorException(CommandApiError.of(500, e.getMessage()), e);
         }
     }
 

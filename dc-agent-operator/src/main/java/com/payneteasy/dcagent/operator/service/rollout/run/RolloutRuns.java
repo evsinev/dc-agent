@@ -90,7 +90,7 @@ public class RolloutRuns {
             new RolloutRunner(aRun, aPlan, agent, marks).execute();
         } catch (RuntimeException | Error e) {
             LOG.error("The rollout run {} has crashed", aRun.runId(), e);
-            aRun.crashed(e);
+            aRun.crashed();
         }
         LOG.info("Rollout run {} finished: {}", aRun.runId(), aRun.status());
         prune();

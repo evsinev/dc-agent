@@ -27,7 +27,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.util.Optional;
 import java.util.function.Supplier;
 
 import static com.payneteasy.dcagent.core.exception.HttpProblemBuilder.problem;
@@ -108,10 +107,8 @@ public class AppViewServiceImpl implements IAppViewService {
             if (aTaskType != TaskType.DOCKER_PUSH) {
                 return send.get();
             }
-            Optional<TaskArchive> archive = readArchive(aAppName, aTask);
-            return archive.isPresent()
-                    ? manualChanges.push(new AppTarget(aAppName, aApp.getTaskName(), aApp.getTaskHost(), agent.getUrl(), archive.get()), send)
-                    : send.get();
+            TaskArchive archive = TaskArchive.readForAnyAgent(aTask);
+            return manualChanges.push(new AppTarget(aAppName, aApp.getTaskName(), aApp.getTaskHost(), agent.getUrl(), archive), send);
         } catch (ApiErrorException e) {
             // a rollout works with the service: the answer is 409, nothing was sent
             throw e;
@@ -121,16 +118,6 @@ public class AppViewServiceImpl implements IAppViewService {
                     .statusCode(-500)
                     .text(e.getMessage())
                     .build();
-        }
-    }
-
-    /** The agent has the last word about a task the operator cannot read: it is sent as before. */
-    private static Optional<TaskArchive> readArchive(String aAppName, byte[] aTask) {
-        try {
-            return Optional.of(TaskArchive.read(aTask));
-        } catch (RuntimeException e) {
-            LOG.warn("Cannot tell the service of {}, pushing without a mark", aAppName, e);
-            return Optional.empty();
         }
     }
 

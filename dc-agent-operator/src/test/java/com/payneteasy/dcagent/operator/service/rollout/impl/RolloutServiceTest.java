@@ -54,6 +54,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 
 import static com.payneteasy.dcagent.operator.service.rollout.FakeAgent.change;
@@ -504,7 +507,88 @@ public class RolloutServiceTest {
         RunRecord run = finish(startRun(preview));
 
         assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.getSteps().get(0).getStatusText()).contains("cannot").contains("marks.json").doesNotContain(folder.getRoot().getPath());
         assertThat(agent.changes).isEmpty();
+
+        SendTaskResult manualPush = manual.push(target(1), () -> {
+            throw new AssertionError("sent without a mark");
+        });
+        assertThat(manualPush.getText()).startsWith("Not pushed: ");
+    }
+
+    @Test
+    public void stop_pressed_during_the_check_prevents_the_push() throws Exception {
+        for (String activate : List.of("HANGUP", "STOP_START")) {
+            agent.runningForHours("host-1");
+            agent.checks.put("host-1", configChange("api"));
+            RolloutPreviewResponse preview = preview(HEAD + "steps:\n  - update: api-1\n    activate: " + activate + "\n");
+            CountDownLatch checking = new CountDownLatch(1);
+            CountDownLatch stopped  = new CountDownLatch(1);
+            agent.onCheck = it -> {
+                checking.countDown();
+                try {
+                    stopped.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            };
+            String id = startRun(preview);
+            assertThat(checking.await(10, TimeUnit.SECONDS)).isTrue();
+            service.stopRun(new RolloutRunIdRequest(id));
+            stopped.countDown();
+
+            assertThat(finish(id).getStatus()).isEqualTo(RunStatus.STOPPED);
+            assertThat(agent.changes).as(activate).isEmpty();
+            assertThat(marks.all()).isEmpty();
+            agent.onCheck = it -> { };
+        }
+    }
+
+    @Test
+    public void an_answer_after_the_timeout_proves_nothing() throws Exception {
+        for (String activate : List.of("HANGUP", "RELOAD", "STOP_START")) {
+            agent.runningForHours("host-1");
+            agent.reloading.clear();
+            if (activate.equals("RELOAD")) {
+                agent.reloading.add("host-1");
+            }
+            agent.checks.put("host-1", configChange("api"));
+            RolloutPreviewResponse preview = preview(HEAD + "steps:\n  - update: api-1\n    activate: " + activate + "\n");
+            AtomicInteger views = new AtomicInteger(-1000);
+            agent.before = it -> {
+                if (it.startsWith("svc")) {
+                    views.set(0);
+                }
+            };
+            // the third answer after the signal takes longer than the timeout of 20s
+            agent.onView = it -> {
+                if (views.incrementAndGet() == 3) {
+                    clock.sleep(25_000);
+                }
+            };
+
+            RunRecord run = finish(startRun(preview));
+
+            assertThat(run.getStatus()).as(activate).isEqualTo(RunStatus.FAILED);
+            assertThat(mark(1)).as(activate).isPresent();
+            agent.onView = it -> { };
+            marks.clear(address(1).key());
+        }
+    }
+
+    @Test
+    public void a_start_is_not_lost_when_the_agent_does_not_answer_during_continue() throws Exception {
+        agent.checks.put("host-2", configChange("api"));
+        String commit = repo.commit("empty");
+        String id = startRun(preview(HEAD + "requires: { commit: " + commit + " }\nsteps:\n  - stop: api-1\n  - pause: wait\n  - start: api-1\n  - update: api-2\n"));
+        await(id, it -> it.getStatus() == RunStatus.PAUSED);
+        service.stopRun(new RolloutRunIdRequest(id));
+        finish(id);
+
+        agent.unreachable.add("host-1");
+        String yaml = resume(id);
+
+        assertThat(yaml).contains("- start: api-1").contains("- update: api-2").doesNotContain("- update: api-1").contains(commit);
     }
 
     @Test
@@ -513,7 +597,7 @@ public class RolloutServiceTest {
         Files.writeString(new File(runsDir, "marks.json").toPath(), "{broken");
         start();
 
-        assertThat(error(this::status).getErrorMessage()).contains("which services still need a restart");
+        assertThat(error(this::status).getErrorMessage()).contains("which services still need a restart").doesNotContain(folder.getRoot().getPath());
         assertThat(error(() -> preview(TWO)).getHttpReasonCode()).isEqualTo(500);
     }
 

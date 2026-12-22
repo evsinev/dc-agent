@@ -16,6 +16,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -43,12 +44,21 @@ public final class TaskArchive {
 
     /** @throws RuntimeException when {@code dc-docker.yml} is missing or the agent would refuse it */
     public static TaskArchive read(byte[] aZip) {
+        return read(aZip, (parser, text) -> parser.parseTextStrict(text, TDocker.class, DC_DOCKER));
+    }
+
+    /** For a push that the agent itself checks: it may be newer than the operator and know more keys. */
+    public static TaskArchive readForAnyAgent(byte[] aZip) {
+        return read(aZip, (parser, text) -> parser.parseText(text, TDocker.class));
+    }
+
+    private static TaskArchive read(byte[] aZip, BiFunction<YamlParser, String, TDocker> aParse) {
         String                yaml      = dcDocker(aZip);
         YamlParser            parser    = new YamlParser();
         TDockerBoundVariables variables = parser.parseText(yaml, TDockerBoundVariables.class);
         List<BoundVariable>   merged    = new BoundVariablesResolver().mergeVariables(variables.getBoundVariables(), variables.getBoundVariablesMap());
         String                text      = new HandlebarProcessor().processTemplate(yaml, merged == null ? List.of() : merged);
-        TDocker               docker    = parser.parseTextStrict(text, TDocker.class, DC_DOCKER);
+        TDocker               docker    = aParse.apply(parser, text);
         ContainerMountsCheck.checkName(docker);
         return new TaskArchive(aZip.clone(), docker.getName(), configDirs(docker));
     }
