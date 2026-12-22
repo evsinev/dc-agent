@@ -71,6 +71,10 @@ public class FakeAgent implements IRolloutAgent {
         processes.put(aHost, new Process(nextPid++, clock.now(), true));
     }
 
+    public synchronized void restartedWithSamePid(String aHost) {
+        processes.put(aHost, new Process(processes.get(aHost).pid, clock.now() + 2, true));
+    }
+
     public synchronized void stopped(String aHost) {
         processes.put(aHost, new Process(0, clock.now(), false));
     }

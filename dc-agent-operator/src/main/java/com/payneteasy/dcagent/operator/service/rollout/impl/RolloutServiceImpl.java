@@ -220,10 +220,10 @@ public class RolloutServiceImpl implements IRolloutService {
             }
         }
         if (!stopped.isEmpty()) {
-            return new RolloutStatusResponse(RolloutStatusType.STOPPED_BY_ROLLOUT, "Stopped: " + String.join(", ", stopped), 0, total);
+            return new RolloutStatusResponse(RolloutStatusType.STOPPED_BY_ROLLOUT, "May be stopped by a rollout: " + String.join(", ", stopped), 0, total);
         }
         if (!pending.isEmpty()) {
-            return new RolloutStatusResponse(RolloutStatusType.RESTART_PENDING, "Files are written, the process is old: " + String.join(", ", pending), 0, total);
+            return new RolloutStatusResponse(RolloutStatusType.RESTART_PENDING, "Files may be new, and the process older than them: " + String.join(", ", pending), 0, total);
         }
 
         Set<String>           updated = apps(loaded.rollout, RolloutStepType.UPDATE);

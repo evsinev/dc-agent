@@ -323,7 +323,7 @@ public class RolloutServiceTest {
 
         assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
         assertThat(agent.changes).as("never started by itself").containsExactly("svc -d host-1", "push host-1");
-        assertThat(run.getSteps().get(0).getStatusText()).contains("No space left").contains("was stopped by this rollout");
+        assertThat(run.getSteps().get(0).getStatusText()).contains("No space left").contains("may be stopped by this rollout");
         assertThat(status().status()).isEqualTo(RolloutStatusType.STOPPED_BY_ROLLOUT);
 
         // a bare start could run half-written files
@@ -797,8 +797,12 @@ public class RolloutServiceTest {
 
     @Test
     public void a_start_is_not_skipped_for_another_process_than_the_verified_one() throws Exception {
-        for (String first : List.of("update", "start")) {
+        for (String first : List.of("update", "start", "reload")) {
             for (boolean hasDownFile : new boolean[]{false, true}) {
+                if (first.equals("reload") && hasDownFile) {
+                    // refused before anything is done
+                    continue;
+                }
                 agent.downFile.clear();
                 if (first.equals("start")) {
                     agent.stopped("host-1");
@@ -809,10 +813,16 @@ public class RolloutServiceTest {
                 if (hasDownFile) {
                     agent.downFile.add("host-1");
                 }
-                String id = startRun(preview(HEAD + "steps:\n  - " + first + ": api-1\n  - pause: look\n  - start: api-1\n"));
+                agent.reloading.clear();
+                String step = first + ": api-1";
+                if (first.equals("reload")) {
+                    agent.reloading.add("host-1");
+                    step = "update: api-1\n    activate: RELOAD";
+                }
+                String id = startRun(preview(HEAD + "steps:\n  - " + step + "\n  - pause: look\n  - start: api-1\n"));
                 await(id, it -> it.getStatus() == RunStatus.PAUSED);
-                // the verified process has crashed, supervise has started the next one
-                agent.running("host-1");
+                // the verified process has crashed, supervise has started the next one; the host may give it the same pid
+                agent.restartedWithSamePid("host-1");
                 service.continueRun(new RolloutContinueRequest(id, 1));
 
                 RunRecord record = finish(id);

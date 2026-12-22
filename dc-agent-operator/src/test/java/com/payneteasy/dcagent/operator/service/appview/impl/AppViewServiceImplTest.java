@@ -29,8 +29,9 @@ public class AppViewServiceImplTest {
 
     private final java.util.concurrent.atomic.AtomicInteger sends = new java.util.concurrent.atomic.AtomicInteger();
     private final OperatorGate                              gate  = new OperatorGate();
-    /** Called between the reads of the app and of its task. */
-    private Runnable                                        onPack = () -> { };
+    /** Called while the app is read, before its task is. */
+    private Runnable                                        onRead = () -> { };
+    private Runnable                                        onPacked = () -> { };
 
     @SuppressWarnings("unchecked")
     private static <T> T proxy(Class<T> type, InvocationHandler handler) {
@@ -48,16 +49,17 @@ public class AppViewServiceImplTest {
         });
         IAppService app = proxy(IAppService.class, (p, m, a) -> {
             if ("getApp".equals(m.getName())) {
+                onRead.run();
                 return TApp.builder().appName((String) a[0]).taskName("task-1").taskHost("agent-1").build();
             }
             throw new UnsupportedOperationException(m.getName());
         });
         ITaskCreateService taskCreate = proxy(ITaskCreateService.class, (p, m, a) -> {
             if ("createTaskZipFile".equals(m.getName())) {
-                onPack.run();
                 if (unreadable) {
                     throw new UnreadableTaskFilesException("/tasks/task-1", java.util.List.of("conf/pki/site-a.key (cannot read)"));
                 }
+                onPacked.run();
                 return new TempFile("appview", "zip");
             }
             throw new UnsupportedOperationException(m.getName());
@@ -98,7 +100,7 @@ public class AppViewServiceImplTest {
     public void a_pull_waits_until_the_app_and_its_task_are_read() throws Exception {
         List<String> order = Collections.synchronizedList(new ArrayList<>());
         Thread       pull  = new Thread(() -> gate.changeRepository("pull", () -> order.add("pull")));
-        onPack = () -> {
+        onRead = () -> {
             pull.start();
             try {
                 // enough for a pull that waits for nobody
@@ -106,13 +108,15 @@ public class AppViewServiceImplTest {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            order.add("packed");
+            order.add("read");
         };
+
+        onPacked = () -> order.add("packed");
 
         service(200, "").pushApp(com.payneteasy.dcagent.operator.service.appview.messages.AppPushRequest.builder().appName("my-app").build());
         pull.join(10_000);
 
-        assertThat(order).containsExactly("packed", "pull");
+        assertThat(order).containsExactly("read", "packed", "pull");
     }
 
     @Test

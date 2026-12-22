@@ -24,6 +24,7 @@ import com.payneteasy.dcagent.operator.service.rollout.resolve.AppTarget;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.TaskArchive;
 import com.payneteasy.dcagent.operator.service.taskcreate.ITaskCreateService;
 import com.payneteasy.mini.core.error.exception.ApiErrorException;
+import lombok.Value;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -68,8 +69,13 @@ public class AppViewServiceImpl implements IAppViewService {
     }
 
 
-    /** @param problem why there are no files to send, or null */
-    private record PackedApp(String appName, TApp app, byte[] task, String problem) {
+    @Value
+    private static class PackedApp {
+        String appName;
+        TApp   app;
+        byte[] task;
+        /** Why there are no files to send, or null. */
+        String problem;
     }
 
     private PackedApp pack(String aAppName) {
@@ -87,14 +93,14 @@ public class AppViewServiceImpl implements IAppViewService {
     }
 
     private AppViewResult send(PackedApp aPacked, TaskType aTaskType) {
-        TApp           app             = aPacked.app();
+        TApp           app             = aPacked.getApp();
         String         taskName        = app.getTaskName();
-        SendTaskResult checkTaskResult = aPacked.problem() == null
-                ? runTask(aPacked.appName(), app, aPacked.task(), aTaskType)
-                : SendTaskResult.builder().statusCode(-400).text(aPacked.problem()).build();
+        SendTaskResult checkTaskResult = aPacked.getProblem() == null
+                ? runTask(aPacked.getAppName(), app, aPacked.getTask(), aTaskType)
+                : SendTaskResult.builder().statusCode(-400).text(aPacked.getProblem()).build();
 
         return AppViewResult.builder()
-                .appName        ( aPacked.appName())
+                .appName        ( aPacked.getAppName())
                 .taskCheckText  ( checkTaskResult.getText())
                 .taskCheckColor ( checkTaskResult.getStatusCode() == 200 ? "black" : "red-600")
                 .taskName       ( taskName)

@@ -46,7 +46,7 @@ class RolloutRunner {
     private final ServiceObserver  observer;
     /** The check right after a push of this run, for a later start: the one of the preview is outdated by it. */
     private final Map<ServiceKey, String> written = new HashMap<>();
-    /** The new process of a service that this run has verified: it says nothing about the next one. */
+    /** The process of a service that this run has verified, new or reloaded: it says nothing about the next one. */
     private final Map<ServiceKey, ServiceSnapshot.Process> verified = new HashMap<>();
 
     RolloutRunner(RolloutRun aRun, List<PlannedStep> aPlan, IRolloutAgent aAgent, ServiceMarkStore aMarks) {
@@ -169,6 +169,7 @@ class RolloutRunner {
         });
         if (aActivate == ActivateType.RELOAD) {
             verifier(aIndex).waitSameProcess(service, aBefore, aStep.settings());
+            verified.put(aStep.target().key(), aBefore.process());
         } else {
             verified.put(aStep.target().key(), verifier(aIndex).waitNewProcess(service, aBefore, aStep.settings()));
         }
@@ -311,7 +312,7 @@ class RolloutRunner {
             }
             String label = aStep.target().address().label();
             if (mark.stopped()) {
-                return aMessage + ". " + label + " was stopped by this rollout and may still be stopped";
+                return aMessage + ". " + label + " may be stopped by this rollout";
             }
             return aMessage + ". The files on " + label + " may already be new, and no new process is confirmed";
         } catch (RuntimeException e) {

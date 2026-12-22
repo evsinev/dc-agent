@@ -116,7 +116,7 @@ steps:
 | --- | --- |
 | `OK` | Every host has answered, and an update would change nothing |
 | `DRIFT` | An update would change files, "2 of 5" |
-| `RESTART PENDING` | Files are written, but no restart was confirmed after that; also after a push from the App page |
+| `RESTART PENDING` | Files may be new, but no restart was confirmed after that; also after a push from the App page |
 | `STOPPED BY ROLLOUT` | A rollout stopped a service and did not start it |
 | `RUNNING` | It runs right now |
 | `ERROR` | An agent did not answer or answered something unknown |
