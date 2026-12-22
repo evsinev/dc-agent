@@ -40,6 +40,9 @@ public interface IOperatorStartupConfig extends IJettyStartupParameters {
     @AStartupParameter(name = "REPO_APPS_RELATIVE_DIR", value = "apps")
     String appsDir();
 
+    @AStartupParameter(name = "REPO_ROLLOUTS_RELATIVE_DIR", value = "rollouts")
+    String rolloutsDir();
+
     @AStartupParameter(name = "GIT_SSH_USER_HOME_DIR", value = "AUTO_DETECTED")
     String gitSshUserHomeDir();
 

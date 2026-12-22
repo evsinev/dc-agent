@@ -15,6 +15,7 @@ import com.payneteasy.dcagent.operator.service.appview.messages.AppStatusRespons
 import com.payneteasy.dcagent.operator.service.appview.messages.AppViewRequest;
 import com.payneteasy.dcagent.operator.service.appview.model.AppStatusType;
 import com.payneteasy.dcagent.operator.service.appview.model.AppViewResult;
+import com.payneteasy.dcagent.operator.service.checktext.CheckTextParser;
 import com.payneteasy.dcagent.operator.service.config.IOperatorConfigService;
 import com.payneteasy.dcagent.operator.service.config.model.TAgentHost;
 import com.payneteasy.dcagent.operator.service.taskcreate.ITaskCreateService;
@@ -25,7 +26,6 @@ import java.io.File;
 import java.io.IOException;
 
 import static com.payneteasy.dcagent.core.exception.HttpProblemBuilder.problem;
-import static com.payneteasy.jetty.util.Strings.hasText;
 import static com.payneteasy.jetty.util.Strings.isEmpty;
 import static java.nio.file.Files.readAllBytes;
 
@@ -37,6 +37,7 @@ public class AppViewServiceImpl implements IAppViewService {
     private final IOperatorConfigService configService;
     private final IAppService            appService;
     private final ITaskCreateService     taskCreateService;
+    private final CheckTextParser        checkTextParser = new CheckTextParser();
 
     public AppViewServiceImpl(ISendTaskService sendTaskService, IOperatorConfigService configService, IAppService appService, ITaskCreateService taskCreateService) {
         this.sendTaskService   = sendTaskService;
@@ -118,7 +119,8 @@ public class AppViewServiceImpl implements IAppViewService {
                         .build();
             }
 
-            if (hasText(result.getTaskCheckText())) {
+            // some lines are printed on every check: only an operation, or a line nobody knows, is a drift
+            if (!checkTextParser.parse(result.getTaskCheckText()).isClean()) {
                 return AppStatusResponse.builder()
                         .status(AppStatusType.DRIFT)
                         .errorMessage("Drift")

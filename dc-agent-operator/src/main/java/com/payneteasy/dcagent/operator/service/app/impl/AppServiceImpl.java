@@ -48,4 +48,13 @@ public class AppServiceImpl implements IAppService {
                 .apps(listApps())
                 .build();
     }
+
+    @Override
+    public List<String> listAppNames() {
+        return SafeFiles.listFiles(appDir, pathname -> pathname.getName().endsWith(".yaml"))
+                .stream()
+                .map(it -> it.getName().substring(0, it.getName().length() - ".yaml".length()))
+                .sorted()
+                .toList();
+    }
 }

@@ -96,6 +96,11 @@ public class AppViewServiceImplTest {
     }
 
     @Test
+    public void app_status_is_ok_when_check_prints_only_information() {
+        assertThat(service(200, "\uD83D\uDC64  passwdEntry via podman (podman version 4.9.4)\n\n").getAppStatus(request()).getStatus()).isEqualTo(AppStatusType.OK);
+    }
+
+    @Test
     public void app_status_is_error_when_check_fails() {
         assertThat(service(500, "boom").getAppStatus(request()).getStatus()).isEqualTo(AppStatusType.ERROR);
     }

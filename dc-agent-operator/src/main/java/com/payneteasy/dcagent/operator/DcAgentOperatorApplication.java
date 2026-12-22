@@ -1,5 +1,7 @@
 package com.payneteasy.dcagent.operator;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.payneteasy.apiservlet.GsonJettyContextHandler;
@@ -15,6 +17,7 @@ import com.payneteasy.dcagent.operator.service.appview.IAppViewService;
 import com.payneteasy.dcagent.operator.service.appview.messages.AppPushRequest;
 import com.payneteasy.dcagent.operator.service.appview.messages.AppViewRequest;
 import com.payneteasy.dcagent.operator.service.git.IGitService;
+import com.payneteasy.dcagent.operator.service.rollout.cli.CheckRolloutCommand;
 import com.payneteasy.dcagent.operator.service.services.ITraitService;
 import com.payneteasy.dcagent.operator.service.command.messages.*;
 import com.payneteasy.dcagent.operator.service.services.messages.HostServiceListRequest;
@@ -36,8 +39,12 @@ import com.payneteasy.mini.core.app.AppContext;
 import com.payneteasy.mini.core.error.handler.ApiExceptionHandler;
 import com.payneteasy.mini.core.error.handler.ApiRequestValidator;
 import org.eclipse.jetty.ee8.servlet.ServletContextHandler;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.util.Arrays;
+import java.util.List;
+import java.util.logging.LogManager;
 
 import static com.payneteasy.mini.core.app.AppRunner.runApp;
 import static com.payneteasy.startup.parameters.StartupParametersFactory.getStartupParameters;
@@ -45,6 +52,10 @@ import static com.payneteasy.startup.parameters.StartupParametersFactory.getStar
 public class DcAgentOperatorApplication {
 
     public static void main(String[] args) {
+        if (args.length > 0 && CheckRolloutCommand.NAME.equals(args[0])) {
+            System.exit(checkRollout(Arrays.asList(args).subList(1, args.length)));
+        }
+
         // Defensive guard. BouncyCastle is no longer a dependency, so this is a no-op today.
         // But Apache MINA sshd (jgit's SSH backend) auto-registers BouncyCastle as a JCE
         // provider whenever BC is on the classpath, and inside this unsigned fat jar JCE then
@@ -54,6 +65,13 @@ public class DcAgentOperatorApplication {
         System.setProperty("org.apache.sshd.security.provider.BC.enabled", "false");
 
         runApp(args, DcAgentOperatorApplication::run);
+    }
+
+    /** Prints only the result: logs would break the JSON. */
+    private static int checkRollout(List<String> aArguments) {
+        ((Logger) LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)).setLevel(Level.OFF);
+        LogManager.getLogManager().reset(); // startup-parameters prints them through java.util.logging
+        return new CheckRolloutCommand(getStartupParameters(IOperatorStartupConfig.class), System.in, System.out, System.err).run(aArguments);
     }
 
     private static void run(AppContext aContext) {
