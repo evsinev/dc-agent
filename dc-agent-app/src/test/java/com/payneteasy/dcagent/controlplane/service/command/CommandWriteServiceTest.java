@@ -164,9 +164,9 @@ public class CommandWriteServiceTest {
     }
 
     @Test
-    public void update_migrates_a_yaml_config_to_json() throws Exception {
+    public void update_keeps_a_yaml_config_yaml() throws Exception {
         Path dir = Files.createTempDirectory("cmd-write");
-        Files.write(dir.resolve("archive.yml"), "type: ZIP_ARCHIVE\ndir: /opt/old\napiKeys:\n  secret-legacy: ci\n".getBytes(UTF_8));
+        Files.write(dir.resolve("archive.yml"), "# the archive\ntype: ZIP_ARCHIVE\ndir: /opt/old\napiKeys:\n  secret-legacy: ci\n".getBytes(UTF_8));
         CommandWriteService svc = new CommandWriteService(dir.toFile(), Gsons.PRETTY_GSON, TestConfigs.VALIDATOR);
 
         String keepLegacy = CommandWriteService.maskedId("secret-legacy");
@@ -176,14 +176,14 @@ public class CommandWriteServiceTest {
                 keys -> TZipArchiveConfig.builder().type(TaskType.ZIP_ARCHIVE).dir("/opt/new").apiKeys(keys).build());
 
         assertEquals(CommandSaveStatus.UPDATED, result.getStatus());
-        assertTrue(new File(dir.toFile(), "archive.json").exists());
-        assertFalse(new File(dir.toFile(), "archive.yml").exists()); // legacy file removed
+        assertFalse(new File(dir.toFile(), "archive.json").exists());
         assertEquals("/opt/new", result.getCommand().getParameters().get("dir"));
         // the kept legacy secret survived the migration
         assertEquals(1, result.getCommand().getApiKeys().size());
         assertEquals("ci", result.getCommand().getApiKeys().get(0).getOwner());
         // ... as its hash, under the same masked id
-        String onDisk = read(dir, "archive.json");
+        String onDisk = read(dir, "archive.yml");
+        assertTrue(onDisk.startsWith("# the archive\ntype: ZIP_ARCHIVE\ndir: /opt/new\n"));
         assertFalse(onDisk.contains("secret-legacy"));
         assertTrue(onDisk.contains(TestConfigs.hash("secret-legacy")));
         assertEquals(keepLegacy, result.getCommand().getApiKeys().get(0).getMaskedId());

@@ -6,9 +6,8 @@ import com.google.gson.JsonObject;
 import com.payneteasy.dcagent.core.config.model.TKeyType;
 import com.payneteasy.dcagent.core.config.validation.ApiKeyHash;
 import com.payneteasy.dcagent.core.config.validation.CommandConfigFile;
+import com.payneteasy.dcagent.core.config.validation.ConfigRewrite;
 import com.payneteasy.dcagent.core.config.validation.CommandKeys;
-import com.payneteasy.dcagent.core.util.AtomicFiles;
-import com.payneteasy.dcagent.core.util.gson.Gsons;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -21,14 +20,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 
-import static java.nio.charset.StandardCharsets.UTF_8;
-
 /**
  * {@code dc-agent migrate-keys}: rewrites the legacy {@code apiKeys} map of every config in
  * CONFIG_DIR as {@code keys} entries of type {@link TKeyType#SHA256} — the same hashes, the owner as
  * the entry's name. Run by hand (CONFIG_DIR is read-only for a sandboxed agent); a config with a
- * plaintext key is not migrated (hash it first). A {@code .yml} becomes {@code <name>.json}, as in
- * {@link ApiKeyMigration}; every write is {@link AtomicFiles}.
+ * plaintext key is not migrated (hash it first). Each file keeps its format, a
+ * {@code .yml} its comments outside {@code apiKeys} ({@link ConfigRewrite}).
  */
 public class KeysMigration {
 
@@ -43,7 +40,7 @@ public class KeysMigration {
         public String report() {
             StringBuilder report = new StringBuilder(source.getFileName() + ": " + (problem != null ? problem
                     : keys + " key(s) apiKeys -> keys" + (source.getFileName().toString().endsWith(".yml")
-                    ? ", written as " + name + ".json (the YAML and its comments are not kept)" : "")));
+                    ? " (the comments inside apiKeys are not kept)" : "")));
             for (String line : renamed) {
                 report.append(System.lineSeparator()).append("    owner ").append(line);
             }
@@ -75,7 +72,7 @@ public class KeysMigration {
             }
             Change change = migrate(file, CommandConfigFile.read(file));
             if (change != null && change.problem() == null
-                    && Gsons.PRETTY_GSON.toJson(change.migrated()).getBytes(UTF_8).length > CommandConfigFile.MAX_BYTES) {
+                    && ConfigRewrite.contents(file, change.migrated()).length > CommandConfigFile.MAX_BYTES) {
                 change = new Change(file, name, change.original(), null, 0, "with keys it would be larger than " + CommandConfigFile.MAX_BYTES
                         + " bytes; split it first");
             }
@@ -92,15 +89,7 @@ public class KeysMigration {
             if (change.problem() != null) {
                 continue;
             }
-            byte[] json   = Gsons.PRETTY_GSON.toJson(change.migrated()).getBytes(UTF_8);
-            Path   target = aConfigDir.resolve(change.name() + ".json");
-            if (change.source().equals(target)) {
-                AtomicFiles.replace(target, json);
-            } else {
-                AtomicFiles.replace(target, json, change.source());
-                Files.delete(change.source());
-                AtomicFiles.syncDir(aConfigDir);
-            }
+            ConfigRewrite.write(change.source(), change.migrated());
         }
     }
 

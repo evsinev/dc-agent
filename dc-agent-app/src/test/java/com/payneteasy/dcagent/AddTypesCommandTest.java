@@ -82,8 +82,8 @@ public class AddTypesCommandTest {
         assertThat(exit).isZero();
         assertThat(type("site.json")).isEqualTo("ZIP_ARCHIVE");
         assertThat(type("cards.json")).isEqualTo("SAVE_ARTIFACT");
-        assertThat(type("dc-docker.json")).isEqualTo("DOCKER");
-        assertThat(dir.resolve("dc-docker.yml")).doesNotExist();
+        assertThat(Files.readString(dir.resolve("dc-docker.yml"))).startsWith("type: DOCKER\napiKeys:\n");
+        assertThat(dir.resolve("dc-docker.json")).doesNotExist();
         assertThat(Files.readString(dir.resolve("site.json"))).contains(KEY, "the-owner", "/opt/site");
         assertThat(dir.resolve("typed.json")).hasContent(typed);
 

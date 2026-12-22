@@ -82,7 +82,7 @@ final class AddTypesCommand {
             }
         }
         for (TypeMigration.Untyped config : configs) {
-            if (!addType(aConfigDir, config, aOptions)) {
+            if (!addType(config, aOptions)) {
                 left++;
             }
         }
@@ -102,7 +102,7 @@ final class AddTypesCommand {
     }
 
     /** Whether the config got (or, without --write, would get) its type. */
-    private boolean addType(Path aConfigDir, TypeMigration.Untyped aConfig, Options aOptions) throws IOException {
+    private boolean addType(TypeMigration.Untyped aConfig, Options aOptions) throws IOException {
         if (aConfig.problem() != null) {
             return skip(aConfig, aConfig.problem());
         }
@@ -116,16 +116,15 @@ final class AddTypesCommand {
         if (!problems.isEmpty()) {
             return skip(aConfig, "as " + type + ": " + String.join("; ", problems));
         }
-        String refusal = TypeMigration.refusal(aConfigDir, aConfig, typed);
+        String refusal = TypeMigration.refusal(aConfig, typed);
         if (refusal != null) {
             return skip(aConfig, refusal);
         }
         if (aOptions.write()) {
-            migration.write(aConfigDir, aConfig, typed);
+            migration.write(aConfig, typed);
         }
         String file = fileName(aConfig);
         out.println((aOptions.write() ? "WROTE " : "WOULD WRITE ") + file + ": type " + type
-                + (file.endsWith(".yml") ? ", as " + aConfig.name() + ".json (YAML comments are not kept)" : "")
                 + assumed(aConfig, type, aOptions));
         return true;
     }

@@ -43,14 +43,14 @@ rm -f $CFG/cron.json
 
 # 4. a good plaintext config + YAML: check-config reports, writes nothing
 printf '{"type":"ZIP_ARCHIVE","apiKeys":{"%s":"ci"},"dir":"/opt/site"}' "$KEY" > $CFG/site.json
-printf 'type: ZIP_ARCHIVE\napiKeys:\n  %s: ci\ndir: /opt/site\n' "$KEY" > $CFG/menu.yml
+printf '# menu\ntype: ZIP_ARCHIVE\napiKeys:\n  %s: ci\ndir: /opt/site\n' "$KEY" > $CFG/menu.yml
 chmod 640 $CFG/site.json
 before=$(sha256sum $CFG/site.json $CFG/menu.yml)
 $AGENT check-config > /tmp/cc4.txt 2>&1; check "check-config ok" $? 0
-grep -q "menu.yml: 1 plaintext key(s) hashed, written as menu.json" /tmp/cc4.txt && ok "reports the migration" || bad "reports the migration"
+grep -q "menu.yml: 1 plaintext key(s) hashed" /tmp/cc4.txt && ok "reports the migration" || bad "reports the migration"
 check "check-config wrote nothing" "$(sha256sum $CFG/site.json $CFG/menu.yml)" "$before"
 
-# 5. start: keys hashed, mode kept, yml -> json
+# 5. start: keys hashed, mode and format kept
 $AGENT > /tmp/agent.log 2>&1 &
 AGENT_PID=$!
 for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:8051/dc-agent/health && break; sleep 1; done
@@ -58,8 +58,8 @@ HASH=$(printf '%s\n' "$KEY" | $AGENT hash-key)
 # exactly one line, the hash: anything else on stdout (a log line) would end up in a config
 echo "$HASH" | grep -qxE 'sha256:[0-9a-f]{64}' && [ "$(echo "$HASH" | wc -l)" -eq 1 ] && ok "hash-key prints only the hash" || bad "hash-key prints only the hash (got '$HASH')"
 grep -q "$HASH" $CFG/site.json && ok "site.json hashed" || bad "site.json hashed"
-grep -q "$KEY" $CFG/site.json $CFG/menu.json && bad "plaintext key left on disk" || ok "no plaintext key on disk"
-test ! -e $CFG/menu.yml && test -e $CFG/menu.json && ok "menu.yml -> menu.json" || bad "menu.yml -> menu.json"
+grep -q "$KEY" $CFG/site.json $CFG/menu.yml && bad "plaintext key left on disk" || ok "no plaintext key on disk"
+test ! -e $CFG/menu.json && head -1 $CFG/menu.yml | grep -qx "# menu" && grep -q "$HASH" $CFG/menu.yml && ok "menu.yml hashed, still YAML" || bad "menu.yml hashed, still YAML"
 check "mode kept" "$(stat -c %a $CFG/site.json)" 640
 ls -a $CFG | grep -q 'dc-agent-tmp' && bad "temp file left" || ok "no temp file left"
 
@@ -91,13 +91,13 @@ grep -q "another dc-agent" /tmp/start7.txt && ok "lock named" || bad "lock named
 
 # 8. restart changes no byte
 kill $AGENT_PID; wait $AGENT_PID 2>/dev/null
-after1=$(sha256sum $CFG/site.json $CFG/menu.json)
+after1=$(sha256sum $CFG/site.json $CFG/menu.yml)
 $AGENT > /tmp/agent2.log 2>&1 &
 AGENT_PID=$!
 up=no
 for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:8051/dc-agent/health && up=yes && break; sleep 1; done
 check "second start is up" "$up" yes
-check "second start changes no byte" "$(sha256sum $CFG/site.json $CFG/menu.json)" "$after1"
+check "second start changes no byte" "$(sha256sum $CFG/site.json $CFG/menu.yml)" "$after1"
 code=$(curl -s -o /dev/null -w '%{http_code}' --data-binary @/tmp/site.zip -H "api-key: $KEY" http://127.0.0.1:8051/dc-agent/zip-archive/site)
 check "after the restart the CI key still deploys" "$code" 200
 kill $AGENT_PID; wait $AGENT_PID 2>/dev/null

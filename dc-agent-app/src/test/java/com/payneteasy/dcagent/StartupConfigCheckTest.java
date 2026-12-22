@@ -159,17 +159,17 @@ public class StartupConfigCheckTest {
 
         startAndStop(dir);
         String site = Files.readString(dir.resolve("site.json"));
-        String menu = Files.readString(dir.resolve("menu.json"));
+        String menu = Files.readString(dir.resolve("menu.yml"));
         assertThat(site).contains(com.payneteasy.dcagent.core.config.validation.ApiKeyHash.hash("k")).doesNotContain("\"k\"");
-        assertThat(menu).contains(com.payneteasy.dcagent.core.config.validation.ApiKeyHash.hash("menu-key")).doesNotContain("menu-key\"");
-        assertThat(dir.resolve("menu.yml")).doesNotExist();
+        assertThat(menu).contains(com.payneteasy.dcagent.core.config.validation.ApiKeyHash.hash("menu-key")).doesNotContain("menu-key");
+        assertThat(dir.resolve("menu.json")).doesNotExist();
 
         startAndStop(dir);
         assertThat(Files.readString(dir.resolve("site.json"))).isEqualTo(site);
-        assertThat(Files.readString(dir.resolve("menu.json"))).isEqualTo(menu);
+        assertThat(Files.readString(dir.resolve("menu.yml"))).isEqualTo(menu);
         try (java.util.stream.Stream<Path> files = Files.list(dir)) {
             assertThat(files.map(path -> path.getFileName().toString()))
-                    .containsExactlyInAnyOrder("site.json", "menu.json", DcAgentApplication.CONFIG_LOCK);
+                    .containsExactlyInAnyOrder("site.json", "menu.yml", DcAgentApplication.CONFIG_LOCK);
         }
     }
 
@@ -231,7 +231,7 @@ public class StartupConfigCheckTest {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(out, true, UTF_8))).isZero();
 
-        assertThat(out.toString(UTF_8)).contains("menu.yml: 1 plaintext key(s) hashed, written as menu.json");
+        assertThat(out.toString(UTF_8)).contains("menu.yml: 1 plaintext key(s) hashed");
         assertThat(Files.readString(dir.resolve("site.json"))).isEqualTo(GOOD);
         assertThat(dir.resolve("menu.yml")).exists();
         assertThat(dir.resolve("menu.json")).doesNotExist();

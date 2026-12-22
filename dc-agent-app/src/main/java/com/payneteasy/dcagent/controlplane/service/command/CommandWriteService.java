@@ -9,6 +9,7 @@ import com.payneteasy.dcagent.core.config.validation.ApiKeyHash;
 import com.payneteasy.dcagent.core.config.validation.CommandConfigFile;
 import com.payneteasy.dcagent.core.config.validation.ConfigCheckMode;
 import com.payneteasy.dcagent.core.config.validation.ConfigProblemException;
+import com.payneteasy.dcagent.core.config.validation.ConfigRewrite;
 import com.payneteasy.dcagent.core.config.validation.CommandConfigValidator;
 import com.payneteasy.dcagent.core.config.validation.CommandKeys;
 import com.payneteasy.dcagent.core.remote.agent.controlplane.model.ApiKeyOps;
@@ -138,12 +139,15 @@ public class CommandWriteService {
         Map<String, String> mergedKeys = mergeKeys(onDisk, aOps);
         Object              model      = aBuildModel.apply(mergedKeys);
         String              json       = Gsons.PRETTY_GSON.toJson(model);
+        JsonObject          object     = Gsons.PRETTY_GSON.fromJson(json, JsonObject.class);
+        // an updated config keeps its file and format
+        byte[]              contents   = existing == null ? json.getBytes(UTF_8) : ConfigRewrite.contents(existing.toPath(), object);
 
         // The rules the agent applies at start and on a call: a config written here that broke
         // them would answer 401 — and stop the whole agent from starting next time.
-        List<String> problems = new ArrayList<>(validator.validate(aName, Gsons.PRETTY_GSON.fromJson(json, JsonObject.class),
+        List<String> problems = new ArrayList<>(validator.validate(aName, object,
                 ConfigCheckMode.STRICT));
-        if (json.getBytes(UTF_8).length > CommandConfigFile.MAX_BYTES) {
+        if (contents.length > CommandConfigFile.MAX_BYTES) {
             problems.add("the config is larger than " + CommandConfigFile.MAX_BYTES + " bytes");
         }
         if (!problems.isEmpty()) {
@@ -154,7 +158,7 @@ public class CommandWriteService {
         // whole agent), never readable by others while written, durable once answered
         if (aMode == Mode.CREATE) {
             try {
-                if (!AtomicFiles.createNew(targetJson.toPath(), json.getBytes(UTF_8))) {
+                if (!AtomicFiles.createNew(targetJson.toPath(), contents)) {
                     // lost a create race — a conflict, the winner's file stays as it is
                     return new CommandSaveResult(CommandSaveStatus.CONFLICT, null);
                 }
@@ -163,15 +167,9 @@ public class CommandWriteService {
             }
         } else {
             try {
-                // the mode and owner of the file it replaces (a YAML config: of the YAML)
-                AtomicFiles.replace(targetJson.toPath(), json.getBytes(UTF_8), existing.toPath());
-                // A legacy YAML config is migrated to JSON — drop the old file so only one remains.
-                if (!existing.equals(targetJson)) {
-                    Files.delete(existing.toPath());
-                    AtomicFiles.syncDir(configDir.toPath());
-                }
+                ConfigRewrite.write(existing.toPath(), object);
             } catch (IOException e) {
-                throw new UncheckedIOException("Cannot write command config " + targetJson.getAbsolutePath(), e);
+                throw new UncheckedIOException("Cannot write command config " + existing.getAbsolutePath(), e);
             }
         }
 
