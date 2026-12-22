@@ -401,8 +401,9 @@ volumes:
   and sticky bits are not supported.
 - Only `directoryOrCreate` supports `owner`/`mode` — on any other variant (and on a list item that
   merges two variants, e.g. through a missing `-`) they are an error. On a `readonly` volume they
-  are still applied on the host, with a warning: `readonly` only stops the container from writing,
-  and a new owner/mode can take away the container user's read access.
+  are applied on the host as well — e.g. a directory of secrets only the container user may read:
+  `owner: runAs`, `mode: "0700"`, `readonly: true`. `readonly` only stops the container from writing;
+  another owner/mode can take away its user's read access.
 - Only the directory itself changes, **never recursively**. Existing content keeps its owner: to
   move an existing volume to a new user, stop the service and run `chown -R` by hand once.
 - Changing the owner needs the agent to run as **root**. Otherwise the push fails with
