@@ -10,7 +10,7 @@ import java.util.List;
  * @param apps         apps with this change
  * @param taskApps     how many updated apps of the task the rollout has: fewer apps in the group means a host differs
  * @param diff         empty when check shows no content
- * @param hiddenLines  diff lines that were cut
+ * @param hiddenLines  diff lines that were cut; a long line is cut too and says so
  * @param runFile      the {@code run} of the service: image and arguments
  */
 public record ChangeGroup(

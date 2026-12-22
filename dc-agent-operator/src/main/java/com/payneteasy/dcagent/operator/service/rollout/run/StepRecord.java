@@ -1,5 +1,6 @@
 package com.payneteasy.dcagent.operator.service.rollout.run;
 
+import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceRunState;
 import com.payneteasy.dcagent.operator.service.rollout.plan.PlannedStep;
 import com.payneteasy.dcagent.operator.service.rollout.plan.StepEffect;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.ActivateType;
@@ -27,6 +28,8 @@ public class StepRecord {
     private String          verify;
     private ActivateType    activate;
     private boolean         overridden;
+    /** The service had no process before the step. */
+    private boolean         onStopped;
     private boolean         runChanges;
     private int             changes;
     /** The text of a pause. */
@@ -57,6 +60,7 @@ public class StepRecord {
             record.host        = aStep.target().host();
             record.serviceName = aStep.target().serviceName();
             record.overridden  = aStep.overridden();
+            record.onStopped   = aStep.expectedState() == ServiceRunState.STOPPED;
             record.runChanges  = aStep.runChanges();
             record.changes     = aStep.changes();
             record.activate    = aStep.step().type() == RolloutStepType.UPDATE ? aStep.settings().activate() : null;

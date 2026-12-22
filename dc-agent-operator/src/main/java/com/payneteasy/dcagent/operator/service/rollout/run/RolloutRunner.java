@@ -21,7 +21,9 @@ import com.payneteasy.dcagent.operator.service.rollout.yaml.ActivateType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -42,6 +44,8 @@ class RolloutRunner {
     private final ServiceMarkStore marks;
     private final RunControl       control;
     private final ServiceObserver  observer;
+    /** The check right after a push of this run, for a later start: the one of the preview is outdated by it. */
+    private final Map<ServiceKey, String> written = new HashMap<>();
 
     RolloutRunner(RolloutRun aRun, List<PlannedStep> aPlan, IRolloutAgent aAgent, ServiceMarkStore aMarks) {
         run      = aRun;
@@ -123,6 +127,7 @@ class RolloutRunner {
         }
         if (aStep.effect() == StepEffect.WRITE_FILES) {
             push(aStep, aIndex, PendingType.RESTART);
+            rememberFiles(aStep, aIndex);
             return StepResult.done("files written, the service is stopped");
         }
 
@@ -136,6 +141,9 @@ class RolloutRunner {
         ServiceSnapshot before = agent.view(target.address());
         activate(aStep, aIndex, activate, before);
         marks.clear(target.key());
+        if (aStep.writesFiles()) {
+            rememberFiles(aStep, aIndex);
+        }
         return StepResult.done(activate == ActivateType.RELOAD ? "reloaded" : "a new process runs");
     }
 
@@ -159,7 +167,7 @@ class RolloutRunner {
 
     private StepResult start(PlannedStep aStep, int aIndex) {
         ServiceAddress service = aStep.target().address();
-        if (aStep.effect() == StepEffect.START && aStep.checkHash() != null) {
+        if (aStep.effect() == StepEffect.START) {
             checkSameFiles(aStep, aIndex);
         }
         checkExpected(aStep, aIndex);
@@ -217,11 +225,20 @@ class RolloutRunner {
         agent.signal(aService, aAction);
     }
 
+    /** A check that is never clean must not keep a service down, hence not simply "no changes". */
+    private void rememberFiles(PlannedStep aStep, int aIndex) {
+        ServiceKey key = aStep.target().key();
+        if (plan.stream().skip(aIndex + 1L).anyMatch(it -> it.effect() == StepEffect.START && it.target().key().equals(key))) {
+            run.progress(aIndex, "checking the files for the start");
+            written.put(key, agent.check(aStep.target()).fingerprint());
+        }
+    }
+
     /** The user has agreed to these changes, not to whatever the host has become since. */
     private void checkSameFiles(PlannedStep aStep, int aIndex) {
         run.progress(aIndex, "checking the files");
         CheckReport report = agent.check(aStep.target());
-        if (!report.unknown().isEmpty() || !Objects.equals(report.fingerprint(), aStep.checkHash())) {
+        if (!report.unknown().isEmpty() || !Objects.equals(report.fingerprint(), written.getOrDefault(aStep.target().key(), aStep.checkHash()))) {
             throw new StepFailedException("The host has changed since the preview: the check is different now; a new preview is needed");
         }
     }
@@ -234,7 +251,7 @@ class RolloutRunner {
         }
         run.progress(aIndex, "looking at the service");
         ObservedService service = observer.observe(target.address());
-        if (marks.find(target.key()).filter(it -> it.isStopping(service.last())).isPresent()) {
+        if (marks.isStopping(target.key(), service.last())) {
             throw new StepFailedException("The service was told to stop and its process has not ended yet; restart it by hand if it never does");
         }
         // a loop is caught between two crashes or during one of its short lives

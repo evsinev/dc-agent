@@ -41,7 +41,6 @@ public class RolloutPlanner {
         private ServiceRunState    state;
         private PendingType        pending;
         /** An update of this rollout has gone through while the service was stopped. */
-        private boolean            updated;
         /** Settings of that update: its checks happen at the start. */
         private ActivationSettings moved = ActivationSettings.EMPTY;
 
@@ -109,7 +108,6 @@ public class RolloutPlanner {
             service.state       = ServiceRunState.STOPPED;
             service.stoppedHere = true;
             service.wasStopped  = true;
-            service.updated     = false;
             return planned;
         }
 
@@ -163,7 +161,6 @@ public class RolloutPlanner {
                 aService.pending = PendingType.RESTART;
                 aService.files   = true;
             }
-            aService.updated = true;
             aService.moved   = step.settings();
             return planned;
         }
@@ -184,8 +181,9 @@ public class RolloutPlanner {
                 return planned(aStep, StepEffect.SKIP, service, settings, null, "already running");
             }
 
-            CheckReport report = service.updated ? null : report(aStep);
-            boolean     dirty  = report != null && report.hasChanges();
+            CheckReport report = report(aStep);
+            // what this rollout has written itself is no surprise
+            boolean     dirty  = report != null && report.hasChanges() && !service.files;
             if (dirty && service.pending != null) {
                 add(problems, step, "The files of '" + step.app() + "' may be half-written and differ from the task; add '- update: " + step.app() + "' before the start");
             } else if (dirty) {
@@ -193,13 +191,12 @@ public class RolloutPlanner {
             }
             PlannedStep planned = planned(aStep, StepEffect.START, service, settings, null, null);
             if (report != null) {
-                // whatever the user has seen: a start must not bring other files to life
+                // a start must not bring files to life that the user has not seen
                 planned = planned.withCheck(report);
             }
             service.state       = ServiceRunState.RUNNING;
             service.pending     = null;
             service.stoppedHere = false;
-            service.updated     = false;
             service.moved       = ActivationSettings.EMPTY;
             service.started     = true;
             return planned;

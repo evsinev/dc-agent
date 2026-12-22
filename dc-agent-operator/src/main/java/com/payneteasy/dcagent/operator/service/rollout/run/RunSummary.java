@@ -1,9 +1,18 @@
 package com.payneteasy.dcagent.operator.service.rollout.run;
 
+import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutStepType;
+
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
-/** A line of a history table. */
+/**
+ * A line of a history table.
+ *
+ * @param doneSteps       like {@code update api-1}; an update of a running service is also its {@code start}
+ * @param unfinishedSteps the steps that change something and were not done
+ */
 public record RunSummary(
           String       runId
         , String       name
@@ -15,14 +24,33 @@ public record RunSummary(
         , long         startedAt
         , long         finishedAt
         , List<String> apps
-        , List<String> unfinishedApps
+        , List<String> doneSteps
+        , List<String> unfinishedSteps
 ) {
 
     static RunSummary of(RunRecord aRecord) {
         return new RunSummary(aRecord.getRunId(), aRecord.getName(), aRecord.getTitle(), aRecord.getCommit(), aRecord.getSummary(), aRecord.getStatus()
                 , aRecord.getMessage(), aRecord.getStartedAt(), aRecord.getFinishedAt()
                 , aRecord.getSteps().stream().map(StepRecord::getAppName).filter(Objects::nonNull).distinct().toList()
-                , aRecord.getSteps().stream().filter(it -> !it.getStatus().isFinished()).map(StepRecord::getAppName).filter(Objects::nonNull).distinct().toList());
+                , doneSteps(aRecord.getSteps())
+                , aRecord.getSteps().stream().filter(it -> it.getAppName() != null && !it.getStatus().isFinished()).map(it -> text(it.getType(), it)).distinct().toList());
+    }
+
+    private static List<String> doneSteps(List<StepRecord> aSteps) {
+        Set<String> done = new LinkedHashSet<>();
+        for (StepRecord step : aSteps) {
+            if (step.getAppName() != null && step.getStatus().isFinished()) {
+                done.add(text(step.getType(), step));
+                if (step.getType() == RolloutStepType.UPDATE && !step.isOnStopped()) {
+                    done.add(text(RolloutStepType.START, step));
+                }
+            }
+        }
+        return List.copyOf(done);
+    }
+
+    private static String text(RolloutStepType aType, StepRecord aStep) {
+        return aType.key() + " " + aStep.getAppName();
     }
 
     public boolean isOneOff() {

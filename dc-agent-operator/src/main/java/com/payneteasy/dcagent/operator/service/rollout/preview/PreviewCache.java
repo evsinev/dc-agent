@@ -40,7 +40,9 @@ public class PreviewCache {
 
     /** Apps of one task share its archive. */
     private static long size(RolloutPreview aPreview) {
-        return aPreview.targets().stream().map(AppTarget::archive).distinct().mapToLong(TaskArchive::size).sum();
+        long archives = aPreview.targets().stream().map(AppTarget::archive).distinct().mapToLong(TaskArchive::size).sum();
+        long diffs    = aPreview.plan().changes().stream().flatMap(it -> it.diff().stream()).mapToLong(it -> 2L * it.length()).sum();
+        return archives + diffs;
     }
 
     public synchronized Optional<RolloutPreview> find(String aPreviewId, long aNow) {

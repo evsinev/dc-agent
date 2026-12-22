@@ -37,6 +37,7 @@ import com.payneteasy.dcagent.operator.service.rollout.run.RolloutRuns;
 import com.payneteasy.dcagent.operator.service.rollout.run.RunRecord;
 import com.payneteasy.dcagent.operator.service.rollout.run.RunStatus;
 import com.payneteasy.dcagent.operator.service.rollout.run.RunStore;
+import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutListResponse.UnfinishedService;
 import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutValidateRequest;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceSnapshot;
 import com.payneteasy.dcagent.operator.service.rollout.run.RunSummary;
@@ -596,6 +597,9 @@ public class RolloutServiceTest {
         agent.checks.put("host-3", configChange("api"));
         assertThat(run(HEAD + "steps:\n  - update: api-3\n").getStatus()).isEqualTo(RunStatus.DONE);
         assertThat(interrupted()).as("a run of other apps").containsExactly(record.getRunId());
+        agent.checks.put("host-3", configChange("api"));
+        assertThat(run(HEAD + "steps:\n  - start: api-2\n  - update: api-3\n").getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(interrupted()).as("another step of the same app").containsExactly(record.getRunId());
 
         assertThat(run(resume(record.getRunId())).getStatus()).isEqualTo(RunStatus.DONE);
         assertThat(interrupted()).isEmpty();
@@ -668,6 +672,93 @@ public class RolloutServiceTest {
         assertThat(yaml).endsWith("  - start: api-1\n    verify: { timeout: 20s, stable: 10s }\n");
         assertThat(run(yaml).getStatus()).isEqualTo(RunStatus.DONE);
         assertThat(agent.isRunning("host-1")).isTrue();
+    }
+
+    @Test
+    public void a_start_expects_the_files_as_this_rollout_has_left_them() throws Exception {
+        String yaml = HEAD + "steps:\n  - update: api-1\n  - stop: api-1\n  - start: api-1\n";
+        agent.checks.put("host-1", configChange("api"));
+
+        assertThat(run(yaml).getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(agent.isRunning("host-1")).isTrue();
+
+        // a check that is never clean must not keep the service down
+        agent.onCheck = it -> agent.checks.put("host-1", configChange("api"));
+        assertThat(run(yaml).getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(run(HEAD + "steps:\n  - stop: api-1\n  - update: api-1\n  - start: api-1\n").getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(agent.isRunning("host-1")).isTrue();
+    }
+
+    @Test
+    public void a_start_sees_that_another_step_has_changed_its_files() throws Exception {
+        agent.stopped("host-1");
+        agent.checks.put("host-2", configChange("api"));
+        agent.before = it -> {
+            if (it.equals("push host-2")) {
+                agent.checks.put("host-1", configChange("api"));
+            }
+        };
+
+        RunRecord run = run(HEAD + "steps:\n  - update: api-1\n  - update: api-2\n  - start: api-1\n");
+
+        assertThat(statuses(run)).containsExactly(StepStatus.SKIPPED, StepStatus.DONE, StepStatus.FAILED);
+        assertThat(agent.isRunning("host-1")).isFalse();
+    }
+
+    @Test
+    public void a_service_that_is_stopping_after_a_manual_signal_is_not_touched() throws Exception {
+        agent.slowStop.add("host-1");
+        agent.downFile.add("host-1");
+        agent.checks.put("host-1", configChange("api"));
+        RolloutPreviewResponse preview = preview(HEAD + "steps:\n  - update: api-1\n");
+        manual.signal(address(1), ServiceActionType.DOWN, () -> agent.signal(address(1), ServiceActionType.DOWN));
+        agent.changes.clear();
+
+        RunRecord run = finish(startRun(preview));
+
+        assertThat(run.getSteps().get(0).getStatusText()).contains("told to stop");
+        assertThat(agent.changes).isEmpty();
+
+        // another process
+        agent.running("host-1");
+        assertThat(run(HEAD + "steps:\n  - update: api-1\n").getStatus()).isEqualTo(RunStatus.DONE);
+    }
+
+    @Test
+    public void a_manual_stop_does_not_need_to_know_the_process() {
+        AtomicBoolean sent = new AtomicBoolean();
+        agent.unreachable.add("host-1");
+
+        manual.signal(address(1), ServiceActionType.DOWN, () -> sent.set(true));
+
+        assertThat(sent).isTrue();
+    }
+
+    @Test
+    public void the_rest_that_does_not_fit_is_continued_in_parts() throws Exception {
+        StringBuilder yaml = new StringBuilder(HEAD + "steps:\n  - update: api-1\n    activate: STOP_START\n");
+        for (int i = 0; i < 199; i++) {
+            repo.app("many-" + i, "api", "host-" + (i + 10));
+            agent.running("host-" + (i + 10));
+            yaml.append("  - update: many-").append(i).append('\n');
+        }
+        repo.commit("many");
+        agent.checks.put("host-1", configChange("api"));
+        agent.before = it -> {
+            if (it.startsWith("svc -d")) {
+                agent.unreachable.add("host-1");
+            }
+        };
+        String id = startRun(preview(yaml.toString()));
+        assertThat(finish(id).getStatus()).isEqualTo(RunStatus.FAILED);
+        agent.before = it -> { };
+        agent.unreachable.clear();
+        agent.stopped("host-1");
+
+        String rest = resume(id);
+
+        assertThat(rest).startsWith("title: \"Continue, a part: ").contains("- start: api-1", "many-197").doesNotContain("many-198");
+        assertThat(service.viewRun(new RolloutRunIdRequest(id)).unfinished()).extracting(UnfinishedService::appName).containsExactly("api-1");
     }
 
     @Test

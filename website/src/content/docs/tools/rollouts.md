@@ -100,8 +100,11 @@ steps:
   preview showed, the run stops before it changes anything.
 - The first failure ends the run. Nothing is rolled back, and a stopped service is not started by
   itself. **Preview the rest** on the run page opens what is left as a one-off rollout with its own preview.
-- A one-off rollout cut by a restart of the operator stays on the list until a later run that has
-  succeeded covers the apps it has not finished, or for a week.
+  When all of it does not fit into one rollout, the last apps are left out: continue the same run once more.
+- A one-off rollout cut by a restart of the operator stays on the list until later runs have done every
+  step it has not finished, or for a week.
+- After a push the operator checks the app once more if the rollout starts it later: a start is refused
+  when somebody has changed the files in between.
 - A push from the App page is refused when the operator cannot write its note that a restart is needed.
 - One rollout runs at a time. While it runs, `git pull` and manual push and signals for its services
   are refused.

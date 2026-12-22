@@ -6,6 +6,7 @@ import com.payneteasy.dcagent.operator.service.rollout.yaml.ActivateType;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.ActivationSettings;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutDefinition;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutDurations;
+import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutParser;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutStep;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutStepType;
 
@@ -16,6 +17,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * The rest of an unfinished run as a one-off rollout. It is previewed like any other YAML, so it
@@ -38,14 +41,29 @@ public class ResumeYaml {
         services = aServices;
     }
 
-    /** @return empty when nothing is left to do */
+    /** @return empty when nothing is left to do; without the last apps when all of them do not fit into one rollout */
     public Optional<String> create(RunRecord aRecord, RolloutDefinition aDefinition) {
-        List<RolloutStep> steps = remaining(aRecord, aDefinition);
-        if (steps.isEmpty()) {
-            return Optional.empty();
+        List<RolloutStep> steps  = remaining(aRecord, aDefinition);
+        boolean           isPart = false;
+        while (!steps.isEmpty()) {
+            String yaml = yaml(aRecord, aDefinition, steps, isPart);
+            if (steps.size() <= RolloutParser.MAX_STEPS && yaml.getBytes(UTF_8).length <= RolloutParser.MAX_BYTES) {
+                return Optional.of(yaml);
+            }
+            isPart = true;
+            // all steps of an app: a stop must not be left without its start
+            String last = steps.stream().map(RolloutStep::app).filter(Objects::nonNull).reduce((a, b) -> b).orElseThrow();
+            steps.removeIf(it -> last.equals(it.app()));
+            while (!steps.isEmpty() && !steps.get(steps.size() - 1).type().hasApp()) {
+                steps.remove(steps.size() - 1);
+            }
         }
-        StringBuilder     yaml  = new StringBuilder();
-        String            title = aRecord.getTitle().startsWith("Continue: ") ? aRecord.getTitle() : "Continue: " + aRecord.getTitle();
+        return Optional.empty();
+    }
+
+    private String yaml(RunRecord aRecord, RolloutDefinition aDefinition, List<RolloutStep> aSteps, boolean aPart) {
+        StringBuilder yaml  = new StringBuilder();
+        String        title = (aPart ? "Continue, a part: " : "Continue: ") + aRecord.getTitle().replaceFirst("^Continue(, a part)?: ", "");
         yaml.append("title: ").append(quote(title.length() > 200 ? title.substring(0, 200) : title)).append('\n');
         if (aDefinition.requiredCommit() != null) {
             yaml.append("requires: { commit: \"").append(aDefinition.requiredCommit()).append("\" }\n");
@@ -53,10 +71,10 @@ public class ResumeYaml {
         if (!aDefinition.defaults().isEmpty()) {
             yaml.append("defaults: ").append(inline(aDefinition.defaults())).append('\n');
         }
-        appendTasks(yaml, aRecord, aDefinition, steps);
+        appendTasks(yaml, aRecord, aDefinition, aSteps);
         yaml.append("steps:\n");
-        steps.forEach(it -> appendStep(yaml, it));
-        return Optional.of(yaml.toString());
+        aSteps.forEach(it -> appendStep(yaml, it));
+        return yaml.toString();
     }
 
     private List<RolloutStep> remaining(RunRecord aRecord, RolloutDefinition aDefinition) {

@@ -58,6 +58,7 @@ import com.payneteasy.mini.core.error.exception.ApiErrorException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -66,7 +67,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
-import java.util.stream.IntStream;
 
 public class RolloutServiceImpl implements IRolloutService {
 
@@ -143,17 +143,20 @@ public class RolloutServiceImpl implements IRolloutService {
 
     /**
      * One-off runs cut by a restart of the operator. Their services may all be in order, so no mark
-     * tells that the rest was never done. Until a later run has done it, or for a week.
+     * tells that the rest was never done. Until later runs have done every step of it, or for a week.
      */
     private List<RunSummary> interrupted(List<RunSummary> aHistory) {
-        long oldest = clock.now() - INTERRUPTED_FOR_MS;
-        return IntStream.range(0, aHistory.size())
-                .filter(i -> aHistory.get(i).isOneOff() && aHistory.get(i).status() == RunStatus.INTERRUPTED)
-                .filter(i -> aHistory.get(i).startedAt() > oldest && !aHistory.get(i).unfinishedApps().isEmpty())
-                .filter(i -> aHistory.subList(0, i).stream()
-                        .noneMatch(it -> it.status() == RunStatus.DONE && it.apps().containsAll(aHistory.get(i).unfinishedApps())))
-                .mapToObj(aHistory::get)
-                .toList();
+        List<RunSummary> result = new ArrayList<>();
+        Set<String>      done   = new HashSet<>();
+        long             oldest = clock.now() - INTERRUPTED_FOR_MS;
+        // newest first
+        for (RunSummary run : aHistory) {
+            if (run.isOneOff() && run.status() == RunStatus.INTERRUPTED && run.startedAt() > oldest && !done.containsAll(run.unfinishedSteps())) {
+                result.add(run);
+            }
+            done.addAll(run.doneSteps());
+        }
+        return result;
     }
 
     /** A process that was told to stop and is still ending is not a running service. */
@@ -161,7 +164,7 @@ public class RolloutServiceImpl implements IRolloutService {
         Map<String, ObservedService> services = new HashMap<>(calls.observe(aTargets));
         for (AppTarget target : aTargets) {
             ObservedService service = services.get(target.appName());
-            if (marks.find(target.key()).filter(it -> it.isStopping(service.last())).isPresent()) {
+            if (marks.isStopping(target.key(), service.last())) {
                 services.put(target.appName(), ObservedService.unknown("it was told to stop, and its process has not ended yet; restart it by hand if it never does"));
             }
         }
@@ -169,14 +172,23 @@ public class RolloutServiceImpl implements IRolloutService {
     }
 
     private List<UnfinishedService> unfinished(List<RunSummary> aHistory) {
-        List<UnfinishedService> result = new ArrayList<>();
-        for (ServiceMark mark : marks.all()) {
-            aHistory.stream()
-                    .filter(it -> it.runId().equals(mark.runId()) && it.isOneOff() && !it.status().isActive())
-                    .findFirst()
-                    .ifPresent(run -> result.add(new UnfinishedService(run.runId(), run.title(), mark.appName(), mark.host(), mark.serviceName(), mark.stopped(), mark.pending())));
-        }
-        return result;
+        Map<String, RunSummary> ended = new HashMap<>();
+        aHistory.stream().filter(it -> it.isOneOff() && !it.status().isActive()).forEach(it -> ended.put(it.runId(), it));
+        return marks.all().stream()
+                .filter(it -> ended.containsKey(it.runId()))
+                .map(it -> unfinished(it, ended.get(it.runId()).title()))
+                .toList();
+    }
+
+    private static UnfinishedService unfinished(ServiceMark aMark, String aTitle) {
+        return new UnfinishedService(aMark.runId(), aTitle, aMark.appName(), aMark.host(), aMark.serviceName(), aMark.stopped(), aMark.pending());
+    }
+
+    private RolloutRunResponse runResponse(RunRecord aRun) {
+        // while it runs, a mark is only a precaution
+        List<UnfinishedService> left = aRun.getStatus().isActive() ? List.of()
+                : marks.all().stream().filter(it -> aRun.getRunId().equals(it.runId())).map(it -> unfinished(it, aRun.getTitle())).toList();
+        return new RolloutRunResponse(aRun, clock.now(), left);
     }
 
     @Override
@@ -408,7 +420,7 @@ public class RolloutServiceImpl implements IRolloutService {
 
     @Override
     public RolloutRunResponse viewRun(RolloutRunIdRequest aRequest) {
-        return readable(() -> new RolloutRunResponse(findRun(aRequest.runId()), clock.now()));
+        return readable(() -> runResponse(findRun(aRequest.runId())));
     }
 
     @Override

@@ -77,7 +77,9 @@ public class ManualChanges {
         ServiceMark     mark   = null;
         ServiceSnapshot before = null;
         try (OperatorGate.Lease lease = gate.acquire(aService.label() + " is getting a signal", List.of(aService.key()))) {
-            if (aAction != ServiceActionType.DOWN) {
+            if (aAction == ServiceActionType.DOWN) {
+                noteStopped(aService);
+            } else {
                 mark = findMark(aService);
             }
             if (mark != null) {
@@ -87,6 +89,14 @@ public class ManualChanges {
         }
         if (before != null) {
             watch(aService, mark, before);
+        }
+    }
+
+    /** A rollout that comes while the process is ending must not take it for a running one. Never in the way of a stop. */
+    private void noteStopped(ServiceAddress aService) {
+        ServiceSnapshot snapshot = view(aService);
+        if (snapshot != null && snapshot.isUp()) {
+            marks.noteStoppedByHand(aService.key(), snapshot.process());
         }
     }
 

@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.payneteasy.dcagent.core.util.AtomicFiles;
 import com.payneteasy.dcagent.core.util.SafeFiles;
 import com.payneteasy.dcagent.operator.service.error.ReadableException;
+import com.payneteasy.dcagent.core.remote.agent.controlplane.model.ServiceStateType;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceSnapshot;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceAddress;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceKey;
@@ -13,6 +14,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +35,9 @@ public class ServiceMarkStore {
     private final File file;
 
     private Map<ServiceKey, ServiceMark> marks;
+
+    /** Told to stop by hand. Not on disk: it matters only for as long as the process is ending. */
+    private final Map<ServiceKey, ServiceSnapshot.Process> stoppedByHand = new HashMap<>();
 
     public ServiceMarkStore(File aDir) {
         file = new File(aDir, "marks.json").getAbsoluteFile();
@@ -62,6 +67,26 @@ public class ServiceMarkStore {
     public void markStopped(ServiceAddress aService, String aAppName, boolean aStartLater, String aRunId, long aNow, ServiceSnapshot.Process aProcess) {
         update(aService, aAppName, it -> new ServiceMark(it.agentUrl(), it.serviceName(), it.host(), it.appName(), it.version()
                 , it.pending(), it.pendingSince(), true, aNow, aProcess, aStartLater, aRunId));
+    }
+
+    /** Before a manual {@code svc -d}. */
+    public synchronized void noteStoppedByHand(ServiceKey aKey, ServiceSnapshot.Process aProcess) {
+        stoppedByHand.put(aKey, aProcess);
+    }
+
+    /**
+     * Whether the running process may still be ending. An agent says it itself, except for a service
+     * with a {@code down} file: that one is UP_NORMALLY_DOWN until its process is gone.
+     *
+     * @param aNow {@code null} when the service is not known
+     */
+    public synchronized boolean isStopping(ServiceKey aKey, ServiceSnapshot aNow) {
+        if (aNow == null || aNow.state() != ServiceStateType.UP_NORMALLY_DOWN) {
+            return false;
+        }
+        ServiceMark mark = load().get(aKey);
+        return mark != null && mark.stopped() && aNow.process().equals(mark.stoppedProcess())
+                || aNow.process().equals(stoppedByHand.get(aKey));
     }
 
     /** A new process has started after the files were written and is verified. */

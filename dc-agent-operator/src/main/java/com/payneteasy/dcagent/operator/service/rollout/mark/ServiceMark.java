@@ -1,6 +1,5 @@
 package com.payneteasy.dcagent.operator.service.rollout.mark;
 
-import com.payneteasy.dcagent.core.remote.agent.controlplane.model.ServiceStateType;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceSnapshot;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceKey;
 
@@ -32,16 +31,6 @@ public record ServiceMark(
 
     public ServiceKey key() {
         return new ServiceKey(agentUrl, serviceName);
-    }
-
-    /**
-     * Whether the running process may still be ending. An agent says it itself, except for a service
-     * with a {@code down} file: that one is UP_NORMALLY_DOWN until its process is gone.
-     *
-     * @param aNow {@code null} when the service is not known
-     */
-    public boolean isStopping(ServiceSnapshot aNow) {
-        return stopped && aNow != null && aNow.state() == ServiceStateType.UP_NORMALLY_DOWN && aNow.process().equals(stoppedProcess);
     }
 
     boolean isEmpty() {
