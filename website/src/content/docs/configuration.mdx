@@ -34,8 +34,9 @@ Every config names the endpoint it is called through: `ZIP_ARCHIVE`, `ZIP_DIRS`,
 `ZIP_ARCHIVE_VERSION`, `SAVE_ARTIFACT`, `FETCH_URL`, `JAR`, `WAR`, `NODE` or `DOCKER` (`FETCH_URL`
 only in `fetch-url`, `DOCKER` only in `dc-docker`). A config without `type`, with an unknown value
 (a typo such as `save-artifact`) or of another endpoint's type is refused: a call gets 401, and
-the agent does not start while such a file is in the directory. The type is never guessed from
-the other fields. Commands created through the operator always carry it.
+the agent does not start while such a file is in the directory. The one
+exception is the start itself: a config written before 1.9, whose fields leave one possible type,
+gets it written then (see [Installation](/dc-agent/installation/#upgrading-to-19)). A call never guesses it. Commands created through the operator always carry it.
 
 ## The api-key model
 

@@ -35,7 +35,7 @@ final class AddTypesCommand {
     /** The parsed arguments; {@code null} from {@link #parse} for a wrong usage. */
     record Options(boolean write, Map<String, TaskType> types, Path logs) {
 
-        private static final Path DEFAULT_LOGS = Path.of("/var/log/dc-agent");
+        static final Path DEFAULT_LOGS = Path.of("/var/log/dc-agent");
 
         static Options parse(String[] aArgs) {
             boolean               write = false;

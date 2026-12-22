@@ -25,13 +25,15 @@ echo hello > /tmp/zip/index.html && (cd /tmp/zip && jar cfM /tmp/site.zip index.
 
 # 1. the paynet-react leftovers: no type, dir=/root, not JSON -> check-config 1, start refused
 printf '{"apiKeys":{"i4153key":"i4153"},"dir":"/root"}' > $CFG/i4153.json
+printf '{"apiKeys":{"%s":"ci"},"warFilename":"/opt/a.war","jarFilename":"/opt/a.jar"}' "$KEY" > $CFG/both.json
 printf 'Z2678PROBE ../dc-agent/config/zz2678probe.json' > $CFG/zz2678probe.json
 $AGENT check-config > /tmp/cc1.txt 2>&1; check "check-config refuses attacker leftovers" $? 1
-grep -q 'i4153.json: no "type"' /tmp/cc1.txt && ok "reports missing type" || bad "reports missing type"
+grep -q 'i4153.json: "dir" /root must lie inside' /tmp/cc1.txt && ok "a type is added in memory, the dir still refused" || bad "a type is added in memory, the dir still refused"
+grep -q 'both.json: no "type"' /tmp/cc1.txt && ok "reports a type it cannot tell" || bad "reports a type it cannot tell"
 grep -q 'zz2678probe.json: not valid JSON' /tmp/cc1.txt && ok "reports probe file" || bad "reports probe file"
 timeout 60 $AGENT > /tmp/start1.txt 2>&1; check "agent refuses to start" $? 1
 test ! -e $CFG/.dc-agent.lock && ok "nothing written on refusal" || bad "lock created on refusal"
-rm -f $CFG/i4153.json $CFG/zz2678probe.json
+rm -f $CFG/i4153.json $CFG/zz2678probe.json $CFG/both.json
 
 # 2. CONFIG_DIR elsewhere refuses the start
 CONFIG_DIR=/etc/dc-agent timeout 60 $AGENT > /tmp/start2.txt 2>&1; check "CONFIG_DIR elsewhere refuses start" $? 1
@@ -44,10 +46,12 @@ rm -f $CFG/cron.json
 # 4. a good plaintext config + YAML: check-config reports, writes nothing
 printf '{"type":"ZIP_ARCHIVE","apiKeys":{"%s":"ci"},"dir":"/opt/site"}' "$KEY" > $CFG/site.json
 printf '# menu\ntype: ZIP_ARCHIVE\napiKeys:\n  %s: ci\ndir: /opt/site\n' "$KEY" > $CFG/menu.yml
+printf '# old\napiKeys:\n  %s: ci\ndir: /opt/site\n' "$KEY" > $CFG/old.yml   # written before 1.9: no type
 chmod 640 $CFG/site.json
 before=$(sha256sum $CFG/site.json $CFG/menu.yml)
 $AGENT check-config > /tmp/cc4.txt 2>&1; check "check-config ok" $? 0
 grep -q "menu.yml: 1 plaintext key(s) hashed" /tmp/cc4.txt && ok "reports the migration" || bad "reports the migration"
+grep -q "old.yml: type ZIP_ARCHIVE added" /tmp/cc4.txt && ok "reports the type to add" || bad "reports the type to add"
 check "check-config wrote nothing" "$(sha256sum $CFG/site.json $CFG/menu.yml)" "$before"
 
 # 5. start: keys hashed, mode and format kept
@@ -60,6 +64,8 @@ echo "$HASH" | grep -qxE 'sha256:[0-9a-f]{64}' && [ "$(echo "$HASH" | wc -l)" -e
 grep -q "$HASH" $CFG/site.json && ok "site.json hashed" || bad "site.json hashed"
 grep -q "$KEY" $CFG/site.json $CFG/menu.yml && bad "plaintext key left on disk" || ok "no plaintext key on disk"
 test ! -e $CFG/menu.json && head -1 $CFG/menu.yml | grep -qx "# menu" && grep -q "$HASH" $CFG/menu.yml && ok "menu.yml hashed, still YAML" || bad "menu.yml hashed, still YAML"
+grep -qx "type: ZIP_ARCHIVE" $CFG/old.yml && grep -qx "# old" $CFG/old.yml && grep -q "$HASH" $CFG/old.yml && ok "old.yml typed and hashed" || bad "old.yml typed and hashed"
+rm -f $CFG/old.yml
 check "mode kept" "$(stat -c %a $CFG/site.json)" 640
 ls -a $CFG | grep -q 'dc-agent-tmp' && bad "temp file left" || ok "no temp file left"
 

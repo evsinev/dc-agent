@@ -31,8 +31,8 @@ import java.util.regex.Pattern;
  * <ol>
  *     <li>the name is a {@link CommandNames} name; {@code FETCH_URL} only as {@code fetch-url},
  *     {@code DOCKER} only as {@code dc-docker};</li>
- *     <li>{@code type} is present and is one an agent endpoint serves — never inferred from the other
- *     fields (that would make a dropped-in config without a type valid);</li>
+ *     <li>{@code type} is present and is one an agent endpoint serves — never inferred here from the
+ *     other fields (that would make a dropped-in config without a type valid; the start adds it before);</li>
  *     <li>{@code keys} ({@link CommandKeys}, strict) or the legacy {@code apiKeys} — never both;
  *     {@code apiKeys} is a non-empty object of strings; every key is {@code sha256:<hex>}
  *     ({@link ApiKeyHash}), a plaintext one counted by the {@link ConfigCheckMode};</li>
@@ -177,7 +177,7 @@ public class CommandConfigValidator {
     private static TaskType type(JsonObject aObject, List<String> aProblems) {
         JsonElement element = aObject.get(TYPE);
         if (element == null || element.isJsonNull()) {
-            aProblems.add("no \"type\"; add the type of the command, e.g. \"type\": \"ZIP_ARCHIVE\" (it is never guessed)");
+            aProblems.add("no \"type\"; add the type of the command, e.g. \"type\": \"ZIP_ARCHIVE\" (dc-agent add-types lists the possible ones)");
             return null;
         }
         if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {

@@ -42,6 +42,11 @@ public class ApiKeyMigration {
 
     /** What the migration would do; nothing is written. */
     public List<Change> plan(Path aConfigDir) throws IOException {
+        return plan(aConfigDir, Map.of());
+    }
+
+    /** As {@link #plan(Path)}, with {@code aPlanned} in place of what those files hold now. */
+    public List<Change> plan(Path aConfigDir, Map<Path, JsonObject> aPlanned) throws IOException {
         Map<String, Path> files = new TreeMap<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(aConfigDir)) {
             for (Path entry : stream) {
@@ -53,7 +58,8 @@ public class ApiKeyMigration {
         }
         List<Change> changes = new ArrayList<>();
         for (Path file : files.values()) {
-            Change change = migrate(file, CommandConfigFile.read(file));
+            JsonObject planned = aPlanned.get(file);
+            Change     change  = migrate(file, planned == null ? CommandConfigFile.read(file) : planned);
             if (change != null) {
                 changes.add(change);
             }
