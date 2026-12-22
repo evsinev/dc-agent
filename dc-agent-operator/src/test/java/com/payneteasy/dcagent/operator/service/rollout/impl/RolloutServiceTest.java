@@ -627,6 +627,26 @@ public class RolloutServiceTest {
         assertThat(interrupted()).isEmpty();
     }
 
+    @Test
+    public void a_skipped_update_does_not_stand_for_an_interrupted_start() throws Exception {
+        agent.stopped("host-2");
+        startRun(preview(HEAD + "steps:\n  - update: api-1\n  - pause: look\n  - start: api-2\n"));
+        RunRecord record = await(runs.list().get(0).runId(), it -> it.getStatus() == RunStatus.PAUSED);
+        runsDir = new File(folder.getRoot(), "after-restart");
+        gate    = new OperatorGate();
+        new RunStore(runsDir, 200).save(record);
+        start();
+        agent.running("host-2");
+
+        agent.checks.put("host-3", configChange("api"));
+        assertThat(run(HEAD + "steps:\n  - update: api-2\n  - update: api-3\n").getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(interrupted()).as("only its files were looked at").containsExactly(record.getRunId());
+
+        agent.checks.put("host-2", configChange("api"));
+        assertThat(run(HEAD + "steps:\n  - update: api-2\n").getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(interrupted()).as("a new process is verified").isEmpty();
+    }
+
     private List<String> interrupted() {
         return service.list(VoidRequest.VOID_REQUEST).interrupted().stream().map(RunSummary::runId).toList();
     }
@@ -776,6 +796,33 @@ public class RolloutServiceTest {
     }
 
     @Test
+    public void a_start_is_not_skipped_for_another_process_than_the_verified_one() throws Exception {
+        for (String first : List.of("update", "start")) {
+            for (boolean hasDownFile : new boolean[]{false, true}) {
+                agent.downFile.clear();
+                if (first.equals("start")) {
+                    agent.stopped("host-1");
+                } else {
+                    agent.running("host-1");
+                    agent.checks.put("host-1", configChange("api"));
+                }
+                if (hasDownFile) {
+                    agent.downFile.add("host-1");
+                }
+                String id = startRun(preview(HEAD + "steps:\n  - " + first + ": api-1\n  - pause: look\n  - start: api-1\n"));
+                await(id, it -> it.getStatus() == RunStatus.PAUSED);
+                // the verified process has crashed, supervise has started the next one
+                agent.running("host-1");
+                service.continueRun(new RolloutContinueRequest(id, 1));
+
+                RunRecord record = finish(id);
+                assertThat(record.getStatus()).as(first + ", down file " + hasDownFile).isEqualTo(RunStatus.FAILED);
+                assertThat(record.getSteps().get(2).getStatusText()).contains("another one runs");
+            }
+        }
+    }
+
+    @Test
     public void files_are_not_written_when_a_reload_will_not_be_possible() throws Exception {
         String yaml = "title: t\nsteps:\n  - start: api-1\n    verify: { stable: 5s }\n  - update: api-1\n    activate: RELOAD\n    verify: { stable: 5s }\n";
         agent.stopped("host-1");
@@ -792,6 +839,7 @@ public class RolloutServiceTest {
     @Test
     public void stop_during_the_write_of_a_mark_prevents_a_signal_without_a_push() throws Exception {
         marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
+        List<ServiceMark> before = marks.all();
         AtomicBoolean once = new AtomicBoolean();
         onMark = () -> {
             if (once.compareAndSet(false, true)) {
@@ -803,7 +851,8 @@ public class RolloutServiceTest {
 
         assertThat(finish(id).getStatus()).isEqualTo(RunStatus.STOPPED);
         assertThat(agent.changes).isEmpty();
-        assertThat(mark(1).orElseThrow().pending()).isEqualTo(PendingType.RESTART);
+        assertThat(marks.all()).as("neither its version nor its run is changed").isEqualTo(before);
+        assertThat(new ServiceMarkStore(runsDir).all()).isEqualTo(before);
     }
 
     @Test

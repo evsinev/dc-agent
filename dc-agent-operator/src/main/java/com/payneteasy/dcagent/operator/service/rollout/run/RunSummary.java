@@ -44,7 +44,8 @@ public record RunSummary(
             boolean isLoop = step.getStatus() == StepStatus.SKIPPED && step.getServiceState() == ServiceRunState.RESTARTING;
             if (step.getAppName() != null && step.getStatus().isFinished() && !isLoop) {
                 done.add(text(step.getType(), step));
-                if (step.getType() == RolloutStepType.UPDATE && step.getServiceState() != ServiceRunState.STOPPED) {
+                // a skipped update tells only of the files
+                if (step.getType() == RolloutStepType.UPDATE && step.getStatus() == StepStatus.DONE && step.getServiceState() != ServiceRunState.STOPPED) {
                     done.add(text(RolloutStepType.START, step));
                 }
             }

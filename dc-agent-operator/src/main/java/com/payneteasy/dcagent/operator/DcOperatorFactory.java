@@ -111,6 +111,7 @@ public class DcOperatorFactory {
                 , appService()
                 , taskCreateService()
                 , manualChanges()
+                , gate()
         ));
     }
 

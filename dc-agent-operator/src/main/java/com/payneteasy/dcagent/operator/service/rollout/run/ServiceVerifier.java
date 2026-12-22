@@ -66,8 +66,9 @@ class ServiceVerifier {
      * A process other than {@code aBefore} runs for {@code stable} without being replaced.
      *
      * @param aBefore taken after the push and right before the signal
+     * @return the new process
      */
-    void waitNewProcess(ServiceAddress aService, ServiceSnapshot aBefore, ActivationSettings aSettings) {
+    ServiceSnapshot.Process waitNewProcess(ServiceAddress aService, ServiceSnapshot aBefore, ActivationSettings aSettings) {
         long                    deadline = clock.now() + aSettings.timeout().toMillis();
         ServiceSnapshot.Process current  = null;
         long                    since    = 0;
@@ -85,7 +86,7 @@ class ServiceVerifier {
                     since   = clock.now();
                     started++;
                 } else if (clock.now() - since >= aSettings.stable().toMillis() && clock.now() <= deadline) {
-                    return;
+                    return current;
                 }
             } catch (RolloutAgentException e) {
                 last = e.getMessage();

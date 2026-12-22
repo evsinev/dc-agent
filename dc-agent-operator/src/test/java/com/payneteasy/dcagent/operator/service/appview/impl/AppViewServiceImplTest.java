@@ -18,6 +18,9 @@ import org.junit.Test;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,6 +28,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 public class AppViewServiceImplTest {
 
     private final java.util.concurrent.atomic.AtomicInteger sends = new java.util.concurrent.atomic.AtomicInteger();
+    private final OperatorGate                              gate  = new OperatorGate();
+    /** Called between the reads of the app and of its task. */
+    private Runnable                                        onPack = () -> { };
 
     @SuppressWarnings("unchecked")
     private static <T> T proxy(Class<T> type, InvocationHandler handler) {
@@ -48,6 +54,7 @@ public class AppViewServiceImplTest {
         });
         ITaskCreateService taskCreate = proxy(ITaskCreateService.class, (p, m, a) -> {
             if ("createTaskZipFile".equals(m.getName())) {
+                onPack.run();
                 if (unreadable) {
                     throw new UnreadableTaskFilesException("/tasks/task-1", java.util.List.of("conf/pki/site-a.key (cannot read)"));
                 }
@@ -61,7 +68,7 @@ public class AppViewServiceImplTest {
             }
             throw new UnsupportedOperationException(m.getName());
         });
-        return new AppViewServiceImpl(send, config, app, taskCreate, new ManualChanges(new OperatorGate(), null, null, null, null));
+        return new AppViewServiceImpl(send, config, app, taskCreate, new ManualChanges(gate, null, null, null, null), gate);
     }
 
     private static AppViewRequest request() {
@@ -85,6 +92,27 @@ public class AppViewServiceImplTest {
     public void push_app_returns_the_app_name() {
         assertThat(service(200, "").pushApp(com.payneteasy.dcagent.operator.service.appview.messages.AppPushRequest.builder()
                 .appName("my-app").build()).getAppName()).isEqualTo("my-app");
+    }
+
+    @Test
+    public void a_pull_waits_until_the_app_and_its_task_are_read() throws Exception {
+        List<String> order = Collections.synchronizedList(new ArrayList<>());
+        Thread       pull  = new Thread(() -> gate.changeRepository("pull", () -> order.add("pull")));
+        onPack = () -> {
+            pull.start();
+            try {
+                // enough for a pull that waits for nobody
+                pull.join(300);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            order.add("packed");
+        };
+
+        service(200, "").pushApp(com.payneteasy.dcagent.operator.service.appview.messages.AppPushRequest.builder().appName("my-app").build());
+        pull.join(10_000);
+
+        assertThat(order).containsExactly("packed", "pull");
     }
 
     @Test

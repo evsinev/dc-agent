@@ -18,6 +18,7 @@ import com.payneteasy.dcagent.operator.service.appview.model.AppViewResult;
 import com.payneteasy.dcagent.operator.service.checktext.CheckTextParser;
 import com.payneteasy.dcagent.operator.service.config.IOperatorConfigService;
 import com.payneteasy.dcagent.operator.service.config.model.TAgentHost;
+import com.payneteasy.dcagent.operator.service.gate.OperatorGate;
 import com.payneteasy.dcagent.operator.service.rollout.manual.ManualChanges;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.AppTarget;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.TaskArchive;
@@ -42,48 +43,58 @@ public class AppViewServiceImpl implements IAppViewService {
     private final IAppService            appService;
     private final ITaskCreateService     taskCreateService;
     private final ManualChanges          manualChanges;
+    private final OperatorGate           gate;
     private final CheckTextParser        checkTextParser = new CheckTextParser();
 
-    public AppViewServiceImpl(ISendTaskService sendTaskService, IOperatorConfigService configService, IAppService appService, ITaskCreateService taskCreateService, ManualChanges manualChanges) {
+    public AppViewServiceImpl(ISendTaskService sendTaskService, IOperatorConfigService configService, IAppService appService, ITaskCreateService taskCreateService, ManualChanges manualChanges, OperatorGate gate) {
         this.sendTaskService   = sendTaskService;
         this.configService     = configService;
         this.appService        = appService;
         this.taskCreateService = taskCreateService;
         this.manualChanges     = manualChanges;
+        this.gate              = gate;
     }
 
     @Override
     public AppViewResult viewApp(AppViewRequest aRequest) {
-        return performAction(aRequest.getAppName(), TaskType.DOCKER_CHECK);
+        return send(pack(aRequest.getAppName()), TaskType.DOCKER_CHECK);
     }
 
     @Override
     public AppViewResult pushApp(AppPushRequest aRequest) {
-        return performAction(aRequest.getAppName(), TaskType.DOCKER_PUSH);
+        // the address and the files are of one commit: a pull waits until both are read
+        PackedApp packed = gate.readRepository(() -> pack(aRequest.getAppName()));
+        return send(packed, TaskType.DOCKER_PUSH);
     }
 
 
-    private AppViewResult performAction(String aAppName, TaskType aTaskType) {
-        TApp app = appService.getApp(aAppName);
+    /** @param problem why there are no files to send, or null */
+    private record PackedApp(String appName, TApp app, byte[] task, String problem) {
+    }
 
-        String         taskName = app.getTaskName();
-        SendTaskResult checkTaskResult;
-        try(TempFile taskFile = taskCreateService.createTaskZipFile(taskName)) {
-            checkTaskResult = runTask(aAppName, app, readAllBytes(taskFile.getFile().toPath()), aTaskType);
+    private PackedApp pack(String aAppName) {
+        TApp app = appService.getApp(aAppName);
+        try (TempFile taskFile = taskCreateService.createTaskZipFile(app.getTaskName())) {
+            return new PackedApp(aAppName, app, readAllBytes(taskFile.getFile().toPath()), null);
         } catch (UnreadableTaskFilesException e) {
             // shown like a failed agent call: red text in the app view, ERROR in the app list
-            LOG.error("Cannot pack task {}", taskName, e);
-            checkTaskResult = SendTaskResult.builder()
-                    .statusCode(-400)
-                    .text(e.getMessage())
-                    .build();
+            LOG.error("Cannot pack task {}", app.getTaskName(), e);
+            return new PackedApp(aAppName, app, null, e.getMessage());
         } catch (IOException e) {
             throw problem(DcProblem.CANNOT_CREATE_TASK_ZIP_FILE)
                     .exception(e);
         }
+    }
+
+    private AppViewResult send(PackedApp aPacked, TaskType aTaskType) {
+        TApp           app             = aPacked.app();
+        String         taskName        = app.getTaskName();
+        SendTaskResult checkTaskResult = aPacked.problem() == null
+                ? runTask(aPacked.appName(), app, aPacked.task(), aTaskType)
+                : SendTaskResult.builder().statusCode(-400).text(aPacked.problem()).build();
 
         return AppViewResult.builder()
-                .appName        ( aAppName)
+                .appName        ( aPacked.appName())
                 .taskCheckText  ( checkTaskResult.getText())
                 .taskCheckColor ( checkTaskResult.getStatusCode() == 200 ? "black" : "red-600")
                 .taskName       ( taskName)
@@ -124,7 +135,7 @@ public class AppViewServiceImpl implements IAppViewService {
     @Override
     public AppStatusResponse getAppStatus(AppViewRequest aRequest) {
         try {
-            AppViewResult result = performAction(aRequest.getAppName(), TaskType.DOCKER_CHECK);
+            AppViewResult result = viewApp(aRequest);
 
             if (!"black".equals(result.getTaskCheckColor())) {
                 return AppStatusResponse.builder()

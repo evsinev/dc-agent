@@ -22,11 +22,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * Executes a reviewed plan, step by step, on its own thread. Before a step the service must be in
@@ -48,8 +46,8 @@ class RolloutRunner {
     private final ServiceObserver  observer;
     /** The check right after a push of this run, for a later start: the one of the preview is outdated by it. */
     private final Map<ServiceKey, String> written = new HashMap<>();
-    /** Services with a new process verified by this run. */
-    private final Set<ServiceKey> verified = new HashSet<>();
+    /** The new process of a service that this run has verified: it says nothing about the next one. */
+    private final Map<ServiceKey, ServiceSnapshot.Process> verified = new HashMap<>();
 
     RolloutRunner(RolloutRun aRun, List<PlannedStep> aPlan, IRolloutAgent aAgent, ServiceMarkStore aMarks) {
         run      = aRun;
@@ -172,8 +170,7 @@ class RolloutRunner {
         if (aActivate == ActivateType.RELOAD) {
             verifier(aIndex).waitSameProcess(service, aBefore, aStep.settings());
         } else {
-            verifier(aIndex).waitNewProcess(service, aBefore, aStep.settings());
-            verified.add(aStep.target().key());
+            verified.put(aStep.target().key(), verifier(aIndex).waitNewProcess(service, aBefore, aStep.settings()));
         }
     }
 
@@ -191,7 +188,11 @@ class RolloutRunner {
         }
         ObservedService now = checkExpected(aStep, aIndex);
         if (aStep.effect() == StepEffect.SKIP) {
-            if (now.last().mayBeStopping() && !verified.contains(aStep.target().key())) {
+            ServiceSnapshot.Process process = verified.get(aStep.target().key());
+            if (process != null && !process.equals(now.last().process())) {
+                throw new StepFailedException("The process that this rollout has verified is gone, another one runs: " + now.last().describe());
+            }
+            if (process == null && now.last().mayBeStopping()) {
                 throw new StepFailedException("The service already runs, but it has a 'down' file and its agent cannot tell whether the process is being stopped");
             }
             return StepResult.skipped(aStep.note());
@@ -201,8 +202,7 @@ class RolloutRunner {
             throw new StepFailedException("The service is not stopped any more: " + before.describe());
         }
         signal(service, aIndex, ServiceActionType.UP);
-        verifier(aIndex).waitNewProcess(service, before, aStep.settings());
-        verified.add(aStep.target().key());
+        verified.put(aStep.target().key(), verifier(aIndex).waitNewProcess(service, before, aStep.settings()));
         marks.clear(aStep.target().key());
         return StepResult.done("a new process runs");
     }
