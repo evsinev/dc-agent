@@ -37,6 +37,7 @@ import com.payneteasy.dcagent.core.modules.zipversion.UploadTempFiles;
 import com.payneteasy.dcagent.core.util.Strings;
 import com.payneteasy.dcagent.core.util.Units;
 import com.payneteasy.dcagent.core.util.gson.Gsons;
+import com.payneteasy.dcagent.jetty.EmptySegmentGuard;
 import com.payneteasy.dcagent.jetty.ErrorFilter;
 import com.payneteasy.dcagent.jetty.ExceptionHandlerImpl;
 import com.payneteasy.dcagent.jetty.JettyContextRepository;
@@ -628,7 +629,8 @@ public class DcAgentApplication {
 
         ServletContextHandler  context       = new ServletContextHandler(ServletContextHandler.NO_SESSIONS);
         context.setContextPath(aConfig.getJettyContext());
-        jetty.setHandler(context);
+        // fetch-url takes its target, with the "//" of https://, in the path
+        jetty.setHandler(new EmptySegmentGuard(aConfig.getJettyContext() + "/fetch-url/", context.getCoreContextHandler()));
         JettyContextRepository repo          = new JettyContextRepository(context);
         Gson                   gson          = Gsons.PRETTY_GSON;
         IConfigService         configService = new ConfigServiceImpl(aConfigDir, gson, validator);
@@ -727,7 +729,7 @@ public class DcAgentApplication {
             handler.addApi("/control-plane/api/command/update/zip-archive-version", controlPlane::updateZipArchiveVersion, CommandZipArchiveVersionRequest.class);
         }
 
-        removeJettyVersion(jetty);
+        configureHttp(jetty);
 
         jetty.start();
     }
@@ -841,13 +843,14 @@ public class DcAgentApplication {
         }
     }
 
-    private void removeJettyVersion(Server jetty) {
+    private void configureHttp(Server jetty) {
         for (Connector connector : jetty.getConnectors()) {
             for (ConnectionFactory connectionFactory : connector.getConnectionFactories()) {
                 if (connectionFactory instanceof HttpConnectionFactory httpConnectionFactory) {
                     HttpConfiguration httpConfiguration = httpConnectionFactory.getHttpConfiguration();
                     httpConfiguration.setSendServerVersion(false);
                     httpConfiguration.setSendXPoweredBy(false);
+                    httpConfiguration.setUriCompliance(EmptySegmentGuard.URI_COMPLIANCE);
                 }
             }
         }

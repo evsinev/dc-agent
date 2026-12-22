@@ -26,13 +26,18 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 public class FetchUrlServlet extends HttpServlet {
 
     private static final Logger   LOG           = LoggerFactory.getLogger(FetchUrlServlet.class);
     private static final Duration TIMEOUT       = Duration.ofSeconds(30);
     private static final int      MAX_REDIRECTS = 5;
+
+    private static final Set<String> HOP_BY_HOP = Set.of("connection", "keep-alive", "proxy-connection", "te", "trailer",
+            "transfer-encoding", "upgrade");
 
     private final IConfigService configService;
     private final HttpClient     httpClient;
@@ -77,6 +82,9 @@ public class FetchUrlServlet extends HttpServlet {
 
         aResponse.setStatus(response.statusCode());
         for (Map.Entry<String, List<String>> header : response.headers().map().entrySet()) {
+            if (isConnectionHeader(header.getKey())) {
+                continue;
+            }
             for (String value : header.getValue()) {
                 aResponse.addHeader(header.getKey(), value);
             }
@@ -94,6 +102,11 @@ public class FetchUrlServlet extends HttpServlet {
         } catch (IOException e) {
             throw new IllegalStateException("Cannot copy streams");
         }
+    }
+
+    /** Headers of the upstream connection, not of the response: HTTP/2 pseudo-headers and hop-by-hop ones. */
+    static boolean isConnectionHeader(String aName) {
+        return aName.startsWith(":") || HOP_BY_HOP.contains(aName.toLowerCase(Locale.ROOT));
     }
 
     private String createTargetUrl(HttpServletRequest aRequest) {
