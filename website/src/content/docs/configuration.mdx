@@ -199,8 +199,8 @@ dc-agent migrate-keys --write    # with the agent stopped (it holds the config l
 ```
 
 Every hash moves to a `SHA256` entry named after its owner label (other characters become `-`; a label
-with none of `0-9 A-Z a-z . _ -` becomes `key`; every renamed label is listed). A `.yml` is written as
-`<name>.json` — its comments are lost, so keep a copy if you need them. A config with a plaintext key, a
+with none of `0-9 A-Z a-z . _ -` becomes `key`; every renamed label is listed). A `.yml` stays
+YAML; only the comments inside `apiKeys` are lost. A config with a plaintext key, a
 `.json`/`.yml` pair or a result larger than 1 MiB is skipped and named. The control plane does not
 change a config with `keys` (edit it as a file); it shows only the names and types of its keys.
 
@@ -229,9 +229,9 @@ every call (a config may be changed while the agent runs). At start, before it o
 agent:
 
 1. checks every config as found — any problem refuses the start, and **nothing is written**;
-2. hashes the plaintext keys: a `.json` is rewritten in place, a `.yml` becomes `<name>.json`
-   (its keys hashed, the YAML removed); the files keep their mode and owner, and no copy with the
-   old keys is left. A second start changes nothing;
+2. hashes the plaintext keys: each file keeps its format (a `.yml` its comments, too), its mode and
+   owner, and no copy with the old keys is left. An old key that stands **only** in a comment is not
+   found: remove it by hand. A second start changes nothing;
 3. checks everything again, strictly, and only then starts.
 
 Run the same check before an upgrade — it writes nothing and lists what the start would rewrite:

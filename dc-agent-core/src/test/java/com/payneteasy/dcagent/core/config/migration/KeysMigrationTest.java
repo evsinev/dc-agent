@@ -92,12 +92,12 @@ public class KeysMigrationTest {
         assertThat(change.renamed()).containsExactly(
                 "\"Иван\" -> name key (" + ApiKeyHash.maskedId(a) + ")",
                 "\"Пётр\" -> name key-2 (" + ApiKeyHash.maskedId(b) + ")");
-        assertThat(change.report()).contains("written as site.json (the YAML and its comments are not kept)")
+        assertThat(change.report()).contains("(the comments inside apiKeys are not kept)")
                 .contains("owner \"Иван\" -> name key").doesNotContain("owner \"gitlab-ci\"");
     }
 
     @Test
-    public void apply_rewrites_json_in_place_and_yaml_as_json() throws Exception {
+    public void apply_keeps_the_format_of_each_file() throws Exception {
         Path dir = tmp.newFolder("config").toPath();
         String hash = ApiKeyHash.hash("first-key-0123456789abcdef0123456789");
         Files.writeString(dir.resolve("site.json"), "{\"type\":\"ZIP_ARCHIVE\",\"apiKeys\":{\"" + hash + "\":\"ci\"},\"dir\":\"/opt/site\"}", UTF_8);
@@ -108,8 +108,8 @@ public class KeysMigrationTest {
         migration.apply(dir, changes);
 
         assertThat(changes).hasSize(2);
-        assertThat(Files.exists(dir.resolve("menu.yml"))).isFalse();
-        for (String name : new String[]{"site.json", "menu.json"}) {
+        assertThat(Files.exists(dir.resolve("menu.json"))).isFalse();
+        for (String name : new String[]{"site.json", "menu.yml"}) {
             JsonObject written = CommandConfigFile.read(dir.resolve(name));
             assertThat(written.has("apiKeys")).isFalse();
             assertThat(written.getAsJsonArray("keys").get(0).getAsJsonObject().get("hash").getAsString()).isEqualTo(hash);

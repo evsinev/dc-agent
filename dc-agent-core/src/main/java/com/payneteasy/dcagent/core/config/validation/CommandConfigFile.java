@@ -117,7 +117,7 @@ public final class CommandConfigFile {
         }
     }
 
-    private static String readText(Path aFile, String aFileName) {
+    static String readText(Path aFile, String aFileName) {
         BasicFileAttributes attributes;
         try {
             attributes = Files.readAttributes(aFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);

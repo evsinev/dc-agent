@@ -64,17 +64,13 @@ public class TypeMigrationTest {
         Path yaml = Files.writeString(dir.resolve("x.yml"), "dir: /opt/x\n");
         TypeMigration.Untyped config = migration.plan(dir).get(0);
         JsonObject typed = TypeMigration.withType(config.original(), TaskType.ZIP_ARCHIVE);
-        assertThat(TypeMigration.refusal(dir, config, typed)).isNull();
+        assertThat(TypeMigration.refusal(config, typed)).isNull();
 
         Files.writeString(yaml, "dir: /opt/y\n");
-        assertThat(TypeMigration.refusal(dir, config, typed)).contains("changed meanwhile");
-
-        Files.writeString(yaml, "dir: /opt/x\n");
-        Files.writeString(dir.resolve("x.json"), "{}");
-        assertThat(TypeMigration.refusal(dir, config, typed)).contains("changed meanwhile");
+        assertThat(TypeMigration.refusal(config, typed)).contains("changed meanwhile");
 
         Files.delete(yaml);
-        assertThat(TypeMigration.refusal(dir, config, typed)).contains("does not exist");
+        assertThat(TypeMigration.refusal(config, typed)).contains("does not exist");
     }
 
     @Test
@@ -84,7 +80,7 @@ public class TypeMigrationTest {
         TypeMigration.Untyped config = migration.plan(dir).get(0);
         assertThat(config.problem()).isNull();
 
-        assertThat(TypeMigration.refusal(dir, config, TypeMigration.withType(config.original(), TaskType.ZIP_ARCHIVE))).contains("larger than");
+        assertThat(TypeMigration.refusal(config, TypeMigration.withType(config.original(), TaskType.ZIP_ARCHIVE))).contains("larger than");
     }
 
     @Test
@@ -158,16 +154,16 @@ public class TypeMigrationTest {
     }
 
     @Test
-    public void yaml_becomes_json_and_json_is_replaced() throws Exception {
-        Files.writeString(dir.resolve("dc-docker.yml"), "apiKeys:\n  made-up: owner\n");
+    public void each_file_keeps_its_format() throws Exception {
+        Files.writeString(dir.resolve("dc-docker.yml"), "# keys\napiKeys:\n  made-up: owner\n");
         Files.writeString(dir.resolve("x.json"), "{\"dir\":\"/opt/x\"}");
 
         for (TypeMigration.Untyped config : migration.plan(dir)) {
-            migration.write(dir, config, TypeMigration.withType(config.original(), config.only()));
+            migration.write(config, TypeMigration.withType(config.original(), config.only()));
         }
 
-        assertThat(dir.resolve("dc-docker.yml")).doesNotExist();
-        assertThat(json(Files.readString(dir.resolve("dc-docker.json")))).isEqualTo(json("{\"type\":\"DOCKER\",\"apiKeys\":{\"made-up\":\"owner\"}}"));
+        assertThat(dir.resolve("dc-docker.json")).doesNotExist();
+        assertThat(Files.readString(dir.resolve("dc-docker.yml"))).isEqualTo("type: DOCKER\n# keys\napiKeys:\n  made-up: owner\n");
         assertThat(json(Files.readString(dir.resolve("x.json")))).isEqualTo(json("{\"type\":\"ZIP_ARCHIVE\",\"dir\":\"/opt/x\"}"));
         assertThat(migration.plan(dir)).isEmpty();
     }

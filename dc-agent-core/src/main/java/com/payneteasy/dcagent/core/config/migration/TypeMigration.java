@@ -5,13 +5,12 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.payneteasy.dcagent.core.config.model.TaskType;
 import com.payneteasy.dcagent.core.config.validation.CommandConfigFile;
-import com.payneteasy.dcagent.core.util.AtomicFiles;
-import com.payneteasy.dcagent.core.util.gson.Gsons;
+import com.payneteasy.dcagent.core.config.validation.ConfigProblemException;
+import com.payneteasy.dcagent.core.config.validation.ConfigRewrite;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -19,8 +18,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-
-import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * {@code dc-agent add-types}: configs written before 1.9 have no {@code type}, and the agent refuses
@@ -82,7 +79,7 @@ public class TypeMigration {
             if (type != null && !type.isJsonNull()) {
                 continue;
             }
-            // the agent refuses such a pair; a rewritten YAML would replace the JSON
+            // the agent refuses such a pair, with a type or without
             String problem = files.containsKey(name + ".json") && files.containsKey(name + ".yml")
                     ? name + ".json and " + name + ".yml both exist; keep one" : null;
             Set<TaskType> called = aCalled.getOrDefault(name, Set.of());
@@ -181,42 +178,21 @@ public class TypeMigration {
     }
 
     /** Why the typed config must not be written over the source, or null. */
-    public static String refusal(Path aConfigDir, Untyped aConfig, JsonObject aTyped) {
-        if (toJson(aTyped).length > CommandConfigFile.MAX_BYTES) {
-            return "with the type it is larger than " + CommandConfigFile.MAX_BYTES + " bytes";
-        }
+    public static String refusal(Untyped aConfig, JsonObject aTyped) {
         // edited by hand while the question was open: the lock does not stop an editor
-        JsonObject now;
         try {
-            now = CommandConfigFile.read(aConfig.source());
-        } catch (RuntimeException e) {
+            if (!CommandConfigFile.read(aConfig.source()).equals(aConfig.original())) {
+                return "changed meanwhile; run the command again";
+            }
+            return ConfigRewrite.contents(aConfig.source(), aTyped).length > CommandConfigFile.MAX_BYTES
+                    ? "with the type it is larger than " + CommandConfigFile.MAX_BYTES + " bytes" : null;
+        } catch (ConfigProblemException e) {
             return e.getMessage();
         }
-        Path target = target(aConfigDir, aConfig);
-        if (!now.equals(aConfig.original()) || !aConfig.source().equals(target) && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            return "changed meanwhile; run the command again";
-        }
-        return null;
     }
 
-    private static byte[] toJson(JsonObject aTyped) {
-        return Gsons.PRETTY_GSON.toJson(aTyped).getBytes(UTF_8);
-    }
-
-    private static Path target(Path aConfigDir, Untyped aConfig) {
-        return aConfigDir.resolve(aConfig.name() + ".json");
-    }
-
-    /** Writes one config; a {@code .yml} becomes {@code <name>.json}, as in {@link ApiKeyMigration}. */
-    public void write(Path aConfigDir, Untyped aConfig, JsonObject aTyped) throws IOException {
-        byte[] json   = toJson(aTyped);
-        Path   target = target(aConfigDir, aConfig);
-        if (aConfig.source().equals(target)) {
-            AtomicFiles.replace(target, json);
-        } else {
-            AtomicFiles.replace(target, json, aConfig.source());
-            Files.delete(aConfig.source());
-            AtomicFiles.syncDir(aConfigDir);
-        }
+    /** Writes one config, in its own format. */
+    public void write(Untyped aConfig, JsonObject aTyped) throws IOException {
+        ConfigRewrite.write(aConfig.source(), aTyped);
     }
 }

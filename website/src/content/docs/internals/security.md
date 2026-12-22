@@ -61,16 +61,10 @@ a second agent on the same directory refuses to start) and:
 2. hashes every plaintext key. Each rewritten file is a new file created `0600`, given the mode and
    owner of the one it replaces, `fsync`ed and renamed over it, then the directory is `fsync`ed:
    no partial file, no moment where others can read it, no backup with the old keys, and a power
-   loss cannot bring the plaintext back. A `.yml` becomes `<name>.json`. A rewrite that would
+   loss cannot bring the plaintext back. A `.yml` stays YAML: its text is edited, read
+   again and compared, and written anew without comments if a hashed key still stands in one. A rewrite that would
    outgrow the 1 MiB limit refuses the start before anything is written. A second start changes
    nothing;
-
-   One window is left by design: a `.yml` is migrated as "write `<name>.json`, then delete
-   `<name>.yml`". A crash between the two leaves both — the YAML still with its plaintext keys —
-   and the next start refuses with "`<name>.json` and `<name>.yml` both exist". Move the YAML
-   aside (`mv <name>.yml <name>.yml.aside` — no longer a config name), run
-   `java -jar dc-agent.jar check-config` to check the JSON, then delete the `.aside` file (it holds
-   the plaintext keys) and start again;
 3. checks everything again with no plaintext key allowed.
 
 `java -jar dc-agent.jar check-config` runs steps 1 and 3 on the result of step 2 kept in memory —
