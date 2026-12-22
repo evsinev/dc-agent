@@ -1,6 +1,5 @@
 package com.payneteasy.dcagent.operator.service.appview.impl;
 
-import com.payneteasy.dcagent.core.modules.zipachive.TempFile;
 import com.payneteasy.dcagent.core.task.send.ISendTaskService;
 import com.payneteasy.dcagent.core.task.send.SendTaskResult;
 import com.payneteasy.dcagent.core.util.zip.UnreadableTaskFilesException;
@@ -12,12 +11,20 @@ import com.payneteasy.dcagent.operator.service.appview.model.AppViewResult;
 import com.payneteasy.dcagent.operator.service.config.IOperatorConfigService;
 import com.payneteasy.dcagent.operator.service.config.model.TAgentHost;
 import com.payneteasy.dcagent.operator.service.gate.OperatorGate;
+import com.payneteasy.dcagent.operator.service.rollout.FakeAgent;
+import com.payneteasy.dcagent.operator.service.rollout.TestClock;
 import com.payneteasy.dcagent.operator.service.rollout.manual.ManualChanges;
 import com.payneteasy.dcagent.operator.service.taskcreate.ITaskCreateService;
+import com.payneteasy.dcagent.operator.service.taskcreate.impl.TaskCreateServiceImpl;
+import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
 
+import java.io.File;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -27,8 +34,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 public class AppViewServiceImplTest {
 
+    @Rule
+    public final TemporaryFolder folder = new TemporaryFolder();
+
+    @Before
+    public void createTask() throws Exception {
+        File task = folder.newFolder("task-1");
+        Files.writeString(new File(task, "dc-docker.yml").toPath(), """
+                name: api
+                image: { name: "example/api:1" }
+                directories: { sourceBaseDir: /opt/api, destinationBaseDir: /app }
+                """);
+    }
+
     private final java.util.concurrent.atomic.AtomicInteger sends = new java.util.concurrent.atomic.AtomicInteger();
     private final OperatorGate                              gate  = new OperatorGate();
+    private final FakeAgent                                 agent = new FakeAgent(new TestClock());
     /** Called while the app is read, before its task is. */
     private Runnable                                        onRead = () -> { };
     private Runnable                                        onPacked = () -> { };
@@ -60,7 +81,7 @@ public class AppViewServiceImplTest {
                     throw new UnreadableTaskFilesException("/tasks/task-1", java.util.List.of("conf/pki/site-a.key (cannot read)"));
                 }
                 onPacked.run();
-                return new TempFile("appview", "zip");
+                return new TaskCreateServiceImpl(folder.getRoot()).createTaskZipFile((String) a[0]);
             }
             throw new UnsupportedOperationException(m.getName());
         });
@@ -70,7 +91,7 @@ public class AppViewServiceImplTest {
             }
             throw new UnsupportedOperationException(m.getName());
         });
-        return new AppViewServiceImpl(send, config, app, taskCreate, new ManualChanges(gate, null, null, null, null), gate);
+        return new AppViewServiceImpl(send, config, app, taskCreate, new ManualChanges(gate, null, agent, null, null), gate);
     }
 
     private static AppViewRequest request() {
@@ -102,21 +123,21 @@ public class AppViewServiceImplTest {
         Thread       pull  = new Thread(() -> gate.changeRepository("pull", () -> order.add("pull")));
         onRead = () -> {
             pull.start();
-            try {
-                // enough for a pull that waits for nobody
-                pull.join(300);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
+            // either it waits for the lock, or it has already changed the files
+            while (pull.getState() != Thread.State.WAITING && pull.getState() != Thread.State.TERMINATED) {
+                Thread.onSpinWait();
             }
             order.add("read");
         };
 
         onPacked = () -> order.add("packed");
 
-        service(200, "").pushApp(com.payneteasy.dcagent.operator.service.appview.messages.AppPushRequest.builder().appName("my-app").build());
+        AppViewResult result = service(200, "").pushApp(com.payneteasy.dcagent.operator.service.appview.messages.AppPushRequest.builder().appName("my-app").build());
         pull.join(10_000);
 
         assertThat(order).containsExactly("read", "packed", "pull");
+        assertThat(result.getTaskCheckColor()).as(result.getTaskCheckText()).isEqualTo("black");
+        assertThat(sends).hasValue(1);
     }
 
     @Test
