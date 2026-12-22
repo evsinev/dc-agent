@@ -56,7 +56,7 @@ set, must be one of the `DOCKER` types.
 | `HANGUP` | files, `svc -h` | The process exits on HUP and supervise starts it again |
 | `TERMINATE` | files, `svc -t` | The process must be ended with TERM |
 | `STOP_START` | `svc -d`, files, `svc -u` | Files must not change under a running process |
-| `RELOAD` | files, `svc -h` | The **same** process rereads its files on HUP. Allowed only for changes inside `dirConfig` directories; not for a file there that is also mounted by itself, and not for a service with a `down` file: its agent cannot tell a process that is being stopped |
+| `RELOAD` | files, `svc -h` | The **same** process rereads its files on HUP. Allowed only for changes inside `dirConfig` directories; not for a file there that is also mounted by itself, and not for a service with a `down` file: its agent cannot tell a process that is being stopped. For the same reason `start` is refused when such a service already runs |
 
 `verify` says when a step is done:
 

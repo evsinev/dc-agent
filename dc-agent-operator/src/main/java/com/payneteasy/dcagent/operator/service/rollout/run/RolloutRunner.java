@@ -22,9 +22,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Executes a reviewed plan, step by step, on its own thread. Before a step the service must be in
@@ -46,6 +48,8 @@ class RolloutRunner {
     private final ServiceObserver  observer;
     /** The check right after a push of this run, for a later start: the one of the preview is outdated by it. */
     private final Map<ServiceKey, String> written = new HashMap<>();
+    /** Services with a new process verified by this run. */
+    private final Set<ServiceKey> verified = new HashSet<>();
 
     RolloutRunner(RolloutRun aRun, List<PlannedStep> aPlan, IRolloutAgent aAgent, ServiceMarkStore aMarks) {
         run      = aRun;
@@ -121,9 +125,13 @@ class RolloutRunner {
     private StepResult update(PlannedStep aStep, int aIndex) {
         AppTarget target = aStep.target();
         checkSameFiles(aStep, aIndex);
-        checkExpected(aStep, aIndex);
+        ObservedService service = checkExpected(aStep, aIndex);
         if (aStep.effect() == StepEffect.SKIP) {
             return StepResult.skipped(aStep.note());
+        }
+        if (aStep.effect() != StepEffect.WRITE_FILES && aStep.settings().activate() == ActivateType.RELOAD) {
+            // before the files are written: they would stay without a reload
+            checkReload(service.last());
         }
         if (aStep.effect() == StepEffect.WRITE_FILES) {
             push(aStep, aIndex, PendingType.RESTART);
@@ -153,8 +161,8 @@ class RolloutRunner {
         if (!aBefore.isUp() && (aActivate == ActivateType.RELOAD || !aBefore.isDown())) {
             throw new StepFailedException("Cannot tell which process is the current one: " + aBefore.describe());
         }
-        if (aActivate == ActivateType.RELOAD && aBefore.mayBeStopping()) {
-            throw new StepFailedException("Not reloaded: the service has a 'down' file, its agent cannot tell a process that is being stopped");
+        if (aActivate == ActivateType.RELOAD) {
+            checkReload(aBefore);
         }
         signal(service, aIndex, switch (aActivate) {
             case HANGUP, RELOAD -> ServiceActionType.HANGUP;
@@ -165,6 +173,14 @@ class RolloutRunner {
             verifier(aIndex).waitSameProcess(service, aBefore, aStep.settings());
         } else {
             verifier(aIndex).waitNewProcess(service, aBefore, aStep.settings());
+            verified.add(aStep.target().key());
+        }
+    }
+
+    /** The same process is a success only for a reload, so it must be certain that nobody is stopping it. */
+    private static void checkReload(ServiceSnapshot aNow) {
+        if (aNow.mayBeStopping()) {
+            throw new StepFailedException("Not reloaded: the service has a 'down' file, its agent cannot tell a process that is being stopped");
         }
     }
 
@@ -173,8 +189,11 @@ class RolloutRunner {
         if (aStep.effect() == StepEffect.START) {
             checkSameFiles(aStep, aIndex);
         }
-        checkExpected(aStep, aIndex);
+        ObservedService now = checkExpected(aStep, aIndex);
         if (aStep.effect() == StepEffect.SKIP) {
+            if (now.last().mayBeStopping() && !verified.contains(aStep.target().key())) {
+                throw new StepFailedException("The service already runs, but it has a 'down' file and its agent cannot tell whether the process is being stopped");
+            }
             return StepResult.skipped(aStep.note());
         }
         ServiceSnapshot before = agent.view(service);
@@ -183,6 +202,7 @@ class RolloutRunner {
         }
         signal(service, aIndex, ServiceActionType.UP);
         verifier(aIndex).waitNewProcess(service, before, aStep.settings());
+        verified.add(aStep.target().key());
         marks.clear(aStep.target().key());
         return StepResult.done("a new process runs");
     }
@@ -194,7 +214,7 @@ class RolloutRunner {
         if (!before.isUp() && !before.isDown()) {
             throw new StepFailedException("Cannot tell which process is the current one: " + before.describe());
         }
-        announce(aStep, () -> marks.markStopped(service, aStep.target().appName(), aStep.startLater(), run.runId(), control.now(), before.process()));
+        announce(aStep.target().key(), () -> marks.markStopped(service, aStep.target().appName(), aStep.startLater(), run.runId(), control.now(), before.process()));
         agent.signal(service, ServiceActionType.DOWN);
         verifier(aIndex).waitStopped(service, aStep.settings());
     }
@@ -202,7 +222,7 @@ class RolloutRunner {
     private void push(PlannedStep aStep, int aIndex, PendingType aPending) {
         AppTarget target = aStep.target();
         run.progress(aIndex, "writing files");
-        announce(aStep, () -> marks.markPending(target.address(), target.appName(), aPending, run.runId(), control.now()));
+        announce(aStep.target().key(), () -> marks.markPending(target.address(), target.appName(), aPending, run.runId(), control.now()));
         agent.push(target);
         run.filesWritten(aIndex);
     }
@@ -211,20 +231,18 @@ class RolloutRunner {
      * The mark goes to the disk before the change. Stop pressed until then, during a long check or
      * a slow disk, prevents the change, and the mark must not tell of it.
      */
-    private void announce(PlannedStep aStep, Runnable aMark) {
-        ServiceKey  key    = aStep.target().key();
-        ServiceMark before = marks.find(key).orElse(null);
+    private void announce(ServiceKey aKey, Runnable aMark) {
+        ServiceMark before = marks.find(aKey).orElse(null);
         aMark.run();
         if (control.isStopRequested()) {
-            marks.restore(key, before);
+            marks.restore(aKey, before);
             throw new RunStoppedException();
         }
     }
 
     private void signal(ServiceAddress aService, int aIndex, ServiceActionType aAction) {
         // the last moment to stop without a change
-        control.checkStop();
-        marks.renew(aService.key(), run.runId());
+        announce(aService.key(), () -> marks.renew(aService.key(), run.runId()));
         run.progress(aIndex, "svc " + aAction.getOption());
         agent.signal(aService, aAction);
     }
@@ -252,7 +270,7 @@ class RolloutRunner {
         }
     }
 
-    private void checkExpected(PlannedStep aStep, int aIndex) {
+    private ObservedService checkExpected(PlannedStep aStep, int aIndex) {
         AppTarget   target  = aStep.target();
         PendingType pending = marks.find(target.key()).map(ServiceMark::pending).orElse(null);
         if (pending != aStep.expectedPending()) {
@@ -270,6 +288,7 @@ class RolloutRunner {
             throw new StepFailedException("The service was expected to be " + aStep.expectedState() + ", but it is " + service.state()
                     + " (" + service.detail() + "); a new preview is needed");
         }
+        return service;
     }
 
     private static String pendingText(PendingType aPending) {

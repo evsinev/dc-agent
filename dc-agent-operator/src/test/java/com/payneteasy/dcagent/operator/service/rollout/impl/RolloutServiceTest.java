@@ -37,6 +37,7 @@ import com.payneteasy.dcagent.operator.service.rollout.run.RolloutRuns;
 import com.payneteasy.dcagent.operator.service.rollout.run.RunRecord;
 import com.payneteasy.dcagent.operator.service.rollout.run.RunStatus;
 import com.payneteasy.dcagent.operator.service.rollout.run.RunStore;
+import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceKey;
 import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutListResponse.UnfinishedService;
 import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutValidateRequest;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceSnapshot;
@@ -113,6 +114,12 @@ public class RolloutServiceTest {
             public void markPending(ServiceAddress aService, String aAppName, PendingType aType, String aRunId, long aNow) {
                 onMark.run();
                 super.markPending(aService, aAppName, aType, aRunId, aNow);
+            }
+
+            @Override
+            public void renew(ServiceKey aKey, String aRunId) {
+                onMark.run();
+                super.renew(aKey, aRunId);
             }
 
             @Override
@@ -608,6 +615,14 @@ public class RolloutServiceTest {
         agent.crashing.clear();
         agent.checks.put("host-2", configChange("api"));
 
+        // the app is on another host for a while
+        agent.running("host-4");
+        agent.checks.put("host-4", configChange("api"));
+        repo.app("api-2", "api", "host-4").commit("moved");
+        assertThat(run(HEAD + "steps:\n  - update: api-2\n").getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(interrupted()).as("another host").containsExactly(record.getRunId());
+        repo.app("api-2", "api", "host-2").commit("moved back");
+
         assertThat(run(resume(record.getRunId())).getStatus()).isEqualTo(RunStatus.DONE);
         assertThat(interrupted()).isEmpty();
     }
@@ -729,7 +744,66 @@ public class RolloutServiceTest {
         RunRecord run = finish(startRun(preview));
         assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
         assertThat(agent.changes).doesNotContain("svc -h host-1");
-        assertThat(mark(1).orElseThrow().pending()).isNotNull();
+        assertThat(agent.changes).as("nothing is written either").doesNotContain("push host-1");
+
+        // the same during the push
+        agent.downFile.clear();
+        preview = preview(yaml);
+        agent.before = it -> agent.downFile.add("host-1");
+        assertThat(finish(startRun(preview)).getStatus()).isEqualTo(RunStatus.FAILED);
+        assertThat(agent.changes).contains("push host-1").doesNotContain("svc -h host-1");
+        assertThat(mark(1).orElseThrow().pending()).isEqualTo(PendingType.RELOAD);
+    }
+
+    @Test
+    public void a_running_service_is_not_started_when_it_may_be_stopping() throws Exception {
+        String yaml = HEAD + "steps:\n  - start: api-1\n  - start: api-2\n";
+        agent.stopped("host-2");
+        RolloutPreviewResponse preview = preview(yaml);
+        assertThat(preview.problems()).isEmpty();
+        agent.downFile.add("host-1");
+        agent.slowStop.add("host-1");
+        manual.signal(address(1), ServiceActionType.DOWN, () -> agent.signal(address(1), ServiceActionType.DOWN));
+
+        assertThat(finish(startRun(preview)).getStatus()).isEqualTo(RunStatus.FAILED);
+        assertThat(agent.isRunning("host-2")).isFalse();
+        assertThat(problems(preview(yaml))).singleElement().asString().contains("'down' file");
+
+        // a process that this rollout has started itself is no question
+        agent.slowStop.clear();
+        agent.checks.put("host-1", configChange("api"));
+        assertThat(run(HEAD + "steps:\n  - update: api-1\n  - start: api-1\n").getStatus()).isEqualTo(RunStatus.DONE);
+    }
+
+    @Test
+    public void files_are_not_written_when_a_reload_will_not_be_possible() throws Exception {
+        String yaml = "title: t\nsteps:\n  - start: api-1\n    verify: { stable: 5s }\n  - update: api-1\n    activate: RELOAD\n    verify: { stable: 5s }\n";
+        agent.stopped("host-1");
+        agent.checks.put("host-1", configChange("api"));
+        RolloutPreviewResponse preview = preview(yaml);
+        assertThat(preview.problems()).isEmpty();
+        agent.downFile.add("host-1");
+
+        assertThat(problems(preview(yaml))).singleElement().asString().contains("'down' file");
+        assertThat(finish(startRun(preview)).getStatus()).isEqualTo(RunStatus.FAILED);
+        assertThat(agent.changes).containsExactly("svc -u host-1");
+    }
+
+    @Test
+    public void stop_during_the_write_of_a_mark_prevents_a_signal_without_a_push() throws Exception {
+        marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
+        AtomicBoolean once = new AtomicBoolean();
+        onMark = () -> {
+            if (once.compareAndSet(false, true)) {
+                runs.active().ifPresent(it -> runs.stopRun(it.getRunId()));
+            }
+        };
+
+        String id = startRun(preview(HEAD + "steps:\n  - update: api-1\n"));
+
+        assertThat(finish(id).getStatus()).isEqualTo(RunStatus.STOPPED);
+        assertThat(agent.changes).isEmpty();
+        assertThat(mark(1).orElseThrow().pending()).isEqualTo(PendingType.RESTART);
     }
 
     @Test

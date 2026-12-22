@@ -35,6 +35,11 @@ public record ServiceSnapshot(ServiceStateType state, ServiceErrorType error, bo
         return state == ServiceStateType.UP_NORMALLY_DOWN;
     }
 
+    /** Then an agent says UP_NORMALLY_DOWN, DOWN or DOWN_WANT_UP, and nothing else. */
+    public boolean hasDownFile() {
+        return state == ServiceStateType.UP_NORMALLY_DOWN || state == ServiceStateType.DOWN || state == ServiceStateType.DOWN_WANT_UP;
+    }
+
     private boolean isKnown() {
         // without the time a stopped service looks like a crashing one, and the same process like a new one
         return error == null && state != null && superviseRunning && when > 0;

@@ -178,6 +178,8 @@ public class RolloutPlanner {
                     add(problems, step, "'" + step.app() + "' already runs and restarts in a loop, a start changes nothing; use '- update: " + step.app() + "'");
                 } else if (service.pending != null) {
                     add(problems, step, "'" + step.app() + "' already runs, with files it has not read; use '- update: " + step.app() + "'");
+                } else if (!service.activated && !service.started && services.get(step.app()).last().mayBeStopping()) {
+                    add(problems, step, "'" + step.app() + "' already runs, but its service has a 'down' file and the agent cannot tell whether the process is being stopped; remove this step");
                 }
                 return planned(aStep, StepEffect.SKIP, service, settings, null, "already running");
             }
@@ -219,7 +221,7 @@ public class RolloutPlanner {
                 add(problems, step, "'" + step.app() + "' restarts in a loop, there is no process to reload; use 'activate: HANGUP'");
             }
             ServiceSnapshot last = services.get(step.app()).last();
-            if (last != null && last.mayBeStopping()) {
+            if (last != null && last.hasDownFile()) {
                 add(problems, step, "The service of '" + step.app() + "' has a 'down' file, its agent cannot tell a process that is being stopped, so RELOAD cannot be verified; use 'activate: HANGUP'");
             }
             if (aService.pending == PendingType.RESTART) {

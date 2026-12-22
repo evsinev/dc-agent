@@ -11,7 +11,7 @@ import java.util.Set;
 /**
  * A line of a history table.
  *
- * @param doneSteps       like {@code update api-1}; an update of a running service is also its {@code start}
+ * @param doneSteps       like {@code update api-1 (api on host-1)}, with the service: an app may be moved; an update of a running service is also its {@code start}
  * @param unfinishedSteps the steps that change something and were not done
  */
 public record RunSummary(
@@ -53,7 +53,7 @@ public record RunSummary(
     }
 
     private static String text(RolloutStepType aType, StepRecord aStep) {
-        return aType.key() + " " + aStep.getAppName();
+        return aType.key() + " " + aStep.getAppName() + " (" + aStep.getServiceName() + " on " + aStep.getHost() + ")";
     }
 
     public boolean isOneOff() {
