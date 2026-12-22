@@ -29,11 +29,25 @@ public class TempFileTest {
 
     @Test
     public void close_deletes_the_file() throws Exception {
-        TempFile temp = new TempFile("unit", "tmp");
+        TempFile temp = new TempFile("unit", "tmp", false);
         java.io.File file = temp.getFile();
 
         temp.close();
 
         assertThat(file).doesNotExist();
+    }
+
+    @Test
+    public void close_keeps_the_file_when_asked_to() throws Exception {
+        TempFile temp = new TempFile("unit", "tmp", true);
+        java.io.File file = temp.getFile();
+
+        try {
+            temp.close();
+
+            assertThat(file).exists();
+        } finally {
+            Files.deleteIfExists(file.toPath());
+        }
     }
 }
