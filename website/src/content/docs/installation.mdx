@@ -310,7 +310,25 @@ not accept **does not start**. Before replacing the jar on a host:
    java -jar dc-agent-1.9.jar check-config
    ```
 
-2. Fix what it lists: add `"type"` to every config, move `dir` / `jarFilename` / `warFilename`
+   A missing `"type"` is added by the agent itself (since 1.14.3). Without `--write` it only shows
+   the plan; with it, a config that can be of several types is shown without its keys and you choose
+   from a list. The calls in the agent's log (`/var/log/dc-agent`, or `--logs <dir>`; agents 1.6–1.8 log
+   them) confirm the type, or make it a question if they disagree with the fields. A config with nothing but `dir` is taken for `ZIP_ARCHIVE`, one with `jarFilename` for
+   `JAR` — the plan marks these as assumed:
+
+   ```bash
+   java -jar dc-agent.jar add-types
+   ```
+
+   Then write it, **once**: a type already written is never changed. If an assumed type is wrong (the
+   command is called by `/zip-dirs/` or `/node/`), give the right one in this same call:
+
+   ```bash
+   java -jar dc-agent.jar add-types --write                     # the plan is right
+   java -jar dc-agent.jar add-types --write --type app=NODE     # or: all of it, but "app" is NODE
+   ```
+
+2. Fix what it lists: add `"type"` to every config (`add-types`), move `dir` / `jarFilename` / `warFilename`
    inside `COMMAND_DIRS`, make sure the configs live in `/opt/dc-agent/config` and remove
    `CONFIG_DIR` from the agent's run script.
 

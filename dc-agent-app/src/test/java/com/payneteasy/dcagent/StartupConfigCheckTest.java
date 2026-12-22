@@ -368,6 +368,37 @@ public class StartupConfigCheckTest {
         app.releaseConfigLock();
     }
 
+    @Test
+    public void add_types_writes_only_while_no_agent_holds_the_config_lock() throws Exception {
+        Path dir  = tmp.newFolder("untyped").toPath().toRealPath();
+        Path site = dir.resolve("site.json");
+        Files.writeString(site, "{\"dir\":\"/opt/site\",\"apiKeys\":{\"made-up\":\"ci\"}}");
+        AddTypesCommand.Options show  = AddTypesCommand.Options.parse(new String[]{"add-types"});
+        AddTypesCommand.Options write = AddTypesCommand.Options.parse(new String[]{"add-types", "--write"});
+        ByteArrayOutputStream   out   = new ByteArrayOutputStream();
+        PrintStream             print = new PrintStream(out, true, UTF_8);
+
+        assertThat(DcAgentApplication.addTypes(config(), dir, show, java.io.InputStream.nullInputStream(), print)).isZero();
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(dir.resolve(DcAgentApplication.CONFIG_LOCK),
+                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.WRITE);
+             java.nio.channels.FileLock ignored = channel.lock()) {
+            assertThat(DcAgentApplication.addTypes(config(), dir, write, java.io.InputStream.nullInputStream(), print)).isEqualTo(1);
+        }
+        assertThat(out.toString(UTF_8)).contains("add-types: the agent is running");
+        assertThat(Files.readString(site)).doesNotContain("type");
+
+        assertThat(DcAgentApplication.addTypes(config(), dir, write, java.io.InputStream.nullInputStream(), print)).isZero();
+        assertThat(Files.readString(site)).contains("ZIP_ARCHIVE");
+    }
+
+    @Test
+    public void add_types_on_the_command_line() {
+        org.junit.Assume.assumeFalse("no agent on this machine", Files.exists(DcAgentApplication.CONFIG_DIR));
+
+        assertThat(DcAgentApplication.runCommand(new String[]{"add-types"})).isEqualTo(1);        // no config directory
+        assertThat(DcAgentApplication.runCommand(new String[]{"add-types", "--bad"})).isEqualTo(2); // usage
+    }
+
     private static IStartupConfig config() {
         return config("/opt,/srv");
     }

@@ -50,7 +50,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  *     both keep the last of two {@code apiKeys}, so a plaintext key in the first would survive the
  *     migration unseen.</li>
  * </ul>
- * Messages carry the field path, never the names inside {@code apiKeys} (they are the secrets).
+ * Messages carry the field path, never the names inside {@code apiKeys} (they are the secrets) nor a
+ * top-level name no config has: with a wrong indent it may be a key that fell out of {@code apiKeys}.
  */
 public final class CommandConfigFile {
 
@@ -61,6 +62,15 @@ public final class CommandConfigFile {
     private static final String  KEYS            = "keys";
     /** Anything under {@code keys} (an object or a list by mistake, a stray field): a name there may be a hash or a key. */
     private static final Pattern KEYS_TAIL       = Pattern.compile("(?<![A-Za-z])keys[.\\[].*$");
+    /** Every top-level field of every command; the name of any other is never shown. */
+    private static final Set<String> FIELDS       = Set.of("type", API_KEYS, KEYS, "dir", "delete", "extension", "replaceDirChars",
+            "versionFile", "versionPattern", "maxUploadBytes", "maxBytes", "maxEntries", "reloadUrl", "reloadHeaders", "reloadBody", "waitTimeout",
+            "jarFilename", "warFilename", "serviceName", "serviceDir", "serviceStopTimeout", "serviceStartTimeout", "serviceLogFile",
+            "waitUrl", "waitDuration", "waitConnectTimeout", "waitReadTimeout", "svcCommand", "svstatCommand");
+    private static final String  UNKNOWN_FIELD   = "<unknown field>";
+    /** What the strict YAML converter reports of a top-level field; a longer path may be a name with a dot in it. */
+    private static final Pattern YAML_ERROR      = Pattern.compile("(\\w+|top level): (?:duplicate key|a key must be a plain name, got \\w+)");
+    private static final Pattern GSON_TAIL       = Pattern.compile("\\$\\.(.*)$");
     /** Deeper YAML is refused before it is walked (JSON: Gson's own nesting limit). */
     static final         int     MAX_YAML_DEPTH  = 64;
 
@@ -69,6 +79,26 @@ public final class CommandConfigFile {
 
     public static boolean isConfigFileName(String aFileName) {
         return aFileName.endsWith(".json") || aFileName.endsWith(".yml");
+    }
+
+    /** Whether a command config can have this top-level field; if not, its name may be a secret. */
+    public static boolean isKnownField(String aName) {
+        return FIELDS.contains(aName);
+    }
+
+    /**
+     * A path of which only the text is left, where {@code dir.x} is the field "dir.x" and not an "x" in
+     * "dir": the one field itself, or something in one of the three that hold names.
+     */
+    private static String maskText(String aPath) {
+        if (isKnownField(aPath)) {
+            return aPath;
+        }
+        if (aPath.startsWith("reloadHeaders.")) {
+            return "reloadHeaders.<name>";
+        }
+        String masked = maskPath(aPath);
+        return masked.equals(aPath) ? UNKNOWN_FIELD : masked;
     }
 
     /** {@code dc-docker.json} → {@code dc-docker}. */
@@ -150,7 +180,7 @@ public final class CommandConfigFile {
         aReader.beginObject();
         while (aReader.hasNext()) {
             String name = aReader.nextName();
-            String path = aPath.isEmpty() ? name : aPath + "." + name;
+            String path = aPath.isEmpty() ? (isKnownField(name) ? name : UNKNOWN_FIELD) : aPath + "." + name;
             if (!names.add(name)) {
                 throw new ConfigProblemException(maskPath(path) + ": duplicate key");
             }
@@ -255,6 +285,10 @@ public final class CommandConfigFile {
 
     /** {@code ... path $.apiKeys.<secret>} → {@code ... path $.apiKeys.<key>}. */
     static String maskGsonLocation(String aLocation) {
+        Matcher tail = GSON_TAIL.matcher(aLocation);
+        if (tail.find() && !tail.group(1).isEmpty()) {
+            return aLocation.substring(0, tail.start(1)) + maskText(tail.group(1));
+        }
         String masked = API_KEYS_TAIL.matcher(aLocation).replaceAll(API_KEYS + ".<key>");
         return KEYS_TAIL.matcher(masked).replaceAll(KEYS + ".<entry>");
     }
@@ -264,10 +298,14 @@ public final class CommandConfigFile {
      * key, which may itself contain {@code ": "} — the whole message is replaced.
      */
     static String maskYamlError(String aError) {
+        Matcher whole = YAML_ERROR.matcher(aError);
+        if (whole.matches() && (isKnownField(whole.group(1)) || "top level".equals(whole.group(1)))) {
+            return aError;
+        }
         if (aError.startsWith(KEYS + ".") || aError.startsWith(KEYS + "[")) {
             return KEYS + ".<entry>: a duplicate or non-scalar key";
         }
         return aError.startsWith(API_KEYS + ".") || aError.startsWith(API_KEYS + "[")
-                ? API_KEYS + ".<key>: a duplicate or non-scalar key" : aError;
+                ? API_KEYS + ".<key>: a duplicate or non-scalar key" : UNKNOWN_FIELD + ": a duplicate or non-scalar key";
     }
 }
