@@ -87,7 +87,7 @@ public class AddTypesCommandTest {
     public void an_unclear_type_is_asked_for_and_the_config_is_shown_without_its_secrets() throws Exception {
         config("app.json", "{\"dir\":\"/opt/app\",\"token\":\"s3cret\"," + KEYS + "}");
 
-        assertThat(run("")).contains("CHOOSE app.json: can be [ZIP_ARCHIVE, ZIP_DIRS");
+        assertThat(run("")).contains("SKIP app.json: can be [ZIP_ARCHIVE, ZIP_DIRS");
         assertThat(exit).isEqualTo(1);
 
         String asked = run("7\n2\n", "--write");

@@ -1,0 +1,121 @@
+package com.payneteasy.dcagent.core.config.migration;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.payneteasy.dcagent.core.config.model.TaskType;
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+public class TypeMigrationTest {
+
+    @Rule
+    public TemporaryFolder tmp = new TemporaryFolder();
+
+    private final TypeMigration migration = new TypeMigration();
+    private       Path          dir;
+
+    @Before
+    public void setUp() throws Exception {
+        dir = tmp.newFolder("config").toPath().toRealPath();
+    }
+
+    private static JsonObject json(String aText) {
+        return JsonParser.parseString(aText).getAsJsonObject();
+    }
+
+    private static List<TaskType> candidates(String aName, String aFields) {
+        return TypeMigration.candidates(aName, json("{" + aFields + "\"apiKeys\":{}}"));
+    }
+
+    @Test
+    public void the_fields_decide() {
+        assertThat(candidates("x", "\"dir\":\"/opt/x\",")).containsExactly(TaskType.ZIP_ARCHIVE);
+        assertThat(candidates("x", "\"dir\":\"/opt/x\",\"extension\":\"zip\",")).containsExactly(TaskType.SAVE_ARTIFACT);
+        assertThat(candidates("x", "\"dir\":\"/opt/x\",\"replaceDirChars\":\"_\",")).containsExactly(TaskType.SAVE_ARTIFACT);
+        assertThat(candidates("x", "\"dir\":\"/opt/x\",\"delete\":true,")).containsExactly(TaskType.ZIP_DIRS);
+        assertThat(candidates("x", "\"dir\":\"/opt/x\",\"versionFile\":\"/opt/x/current\",")).containsExactly(TaskType.ZIP_ARCHIVE_VERSION);
+        assertThat(candidates("x", "\"jarFilename\":\"/opt/x/x.jar\",")).containsExactly(TaskType.JAR);
+        assertThat(candidates("x", "\"warFilename\":\"/opt/x/x.war\",")).containsExactly(TaskType.WAR);
+    }
+
+    @Test
+    public void the_two_fixed_names_have_no_fields_to_go_by() {
+        assertThat(candidates("dc-docker", "")).containsExactly(TaskType.DOCKER);
+        assertThat(candidates("fetch-url", "")).containsExactly(TaskType.FETCH_URL);
+    }
+
+    @Test
+    public void unknown_fields_leave_a_choice() {
+        assertThat(candidates("x", "\"dir\":\"/opt/x\",\"other\":1,")).hasSizeGreaterThan(1).doesNotContain(TaskType.DOCKER, TaskType.FETCH_URL);
+        assertThat(candidates("x", "")).hasSizeGreaterThan(1);
+    }
+
+    @Test
+    public void the_lookalike_of_an_assumed_type() {
+        assertThat(TypeMigration.lookalike(json("{\"dir\":\"/opt/x\"}"), TaskType.ZIP_ARCHIVE)).isEqualTo(TaskType.ZIP_DIRS);
+        assertThat(TypeMigration.lookalike(json("{\"jarFilename\":\"/opt/x/x.jar\"}"), TaskType.JAR)).isEqualTo(TaskType.NODE);
+        assertThat(TypeMigration.lookalike(json("{\"dir\":\"/opt/x\",\"extension\":\"zip\"}"), TaskType.SAVE_ARTIFACT)).isNull();
+        assertThat(TypeMigration.lookalike(json("{\"dir\":\"/opt/x\",\"other\":1}"), TaskType.ZIP_ARCHIVE)).isNull();
+    }
+
+    @Test
+    public void the_description_has_no_secret_and_no_control_character() {
+        String yaml = TypeMigration.describe(json("{\"dir\":\"/opt/\\u001b[2Jx\",\"delete\":true,\"token\":\"s3cret\",\"serviceName\":{\"a\":\"nested\"},"
+                + "\"apiKeys\":{\"made-up\":\"owner\"}}"));
+
+        assertThat(yaml.lines()).containsExactly("dir: \"/opt/?[2Jx\"", "delete: true", "token: # not shown", "serviceName: # not shown",
+                "apiKeys: # not shown");
+    }
+
+    @Test
+    public void a_null_type_counts_as_none_and_is_replaced() throws Exception {
+        Files.writeString(dir.resolve("x.json"), "{\"dir\":\"/opt/x\",\"type\":null}");
+
+        TypeMigration.Untyped config = migration.plan(dir).get(0);
+
+        assertThat(config.only()).isEqualTo(TaskType.ZIP_ARCHIVE);
+        assertThat(TypeMigration.withType(config.original(), TaskType.ZIP_ARCHIVE).toString()).isEqualTo("{\"type\":\"ZIP_ARCHIVE\",\"dir\":\"/opt/x\"}");
+    }
+
+    @Test
+    public void plan_lists_only_configs_without_a_type() throws Exception {
+        Files.writeString(dir.resolve("a.json"), "{\"dir\":\"/opt/a\"}");
+        Files.writeString(dir.resolve("typed.json"), "{\"type\":\"JAR\"}");
+        Files.writeString(dir.resolve("broken.json"), "{");
+        Files.writeString(dir.resolve("two.json"), "{\"dir\":\"/opt/two\"}");
+        Files.writeString(dir.resolve("two.yml"), "dir: /opt/two\n");
+        Files.writeString(dir.resolve("notes.txt"), "not a config");
+
+        List<TypeMigration.Untyped> plan = migration.plan(dir);
+
+        assertThat(plan).extracting(TypeMigration.Untyped::name).containsExactly("a", "broken", "two", "two");
+        assertThat(plan.get(0).problem()).isNull();
+        assertThat(plan.subList(1, 4)).allSatisfy(config -> {
+            assertThat(config.problem()).isNotBlank();
+            assertThat(config.only()).isNull();
+        });
+    }
+
+    @Test
+    public void yaml_becomes_json_and_json_is_replaced() throws Exception {
+        Files.writeString(dir.resolve("dc-docker.yml"), "apiKeys:\n  made-up: owner\n");
+        Files.writeString(dir.resolve("x.json"), "{\"dir\":\"/opt/x\"}");
+
+        for (TypeMigration.Untyped config : migration.plan(dir)) {
+            migration.write(dir, config, TypeMigration.withType(config.original(), config.only()));
+        }
+
+        assertThat(dir.resolve("dc-docker.yml")).doesNotExist();
+        assertThat(json(Files.readString(dir.resolve("dc-docker.json")))).isEqualTo(json("{\"type\":\"DOCKER\",\"apiKeys\":{\"made-up\":\"owner\"}}"));
+        assertThat(json(Files.readString(dir.resolve("x.json")))).isEqualTo(json("{\"type\":\"ZIP_ARCHIVE\",\"dir\":\"/opt/x\"}"));
+        assertThat(migration.plan(dir)).isEmpty();
+    }
+}

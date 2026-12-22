@@ -24,6 +24,7 @@ final class AddTypesCommand {
 
     static final String NAME = "add-types";
 
+    private final TypeMigration          migration = new TypeMigration();
     private final CommandConfigValidator validator;
     private final BufferedReader         in;
     private final PrintStream            out;
@@ -60,10 +61,8 @@ final class AddTypesCommand {
 
     /** The exit code: 0 when every config has (or, without --write, would get) a type. */
     int run(Path aConfigDir, Options aOptions) throws IOException {
-        TypeMigration               migration = new TypeMigration();
-        List<TypeMigration.Untyped> configs   = migration.plan(aConfigDir);
-        int                         left      = 0;
-        int                         ready     = 0;
+        List<TypeMigration.Untyped> configs = migration.plan(aConfigDir);
+        int                         left    = 0;
         if (configs.isEmpty()) {
             out.println("Nothing to do: every config in " + aConfigDir + " has a type");
         }
@@ -74,51 +73,66 @@ final class AddTypesCommand {
             }
         }
         for (TypeMigration.Untyped config : configs) {
-            String file = config.source().getFileName().toString();
-            if (config.problem() != null) {
-                out.println("SKIP " + file + ": " + config.problem());
+            if (!addType(aConfigDir, config, aOptions)) {
                 left++;
-                continue;
             }
-            TaskType type = aOptions.types().getOrDefault(config.name(), config.only());
-            if (type == null && aOptions.write()) {
-                type = ask(file, config);
-            }
-            if (type == null) {
-                out.println((aOptions.write() ? "SKIP " : "CHOOSE ") + file + ": can be " + config.candidates()
-                        + "; --write asks, or give --type " + config.name() + "=<TYPE>");
-                left++;
-                continue;
-            }
-            JsonObject   typed    = TypeMigration.withType(config.original(), type);
-            // plaintext keys are fine here: the agent hashes them at its first start
-            List<String> problems = validator.validate(config.name(), typed, ConfigCheckMode.PRE_MIGRATION);
-            if (!problems.isEmpty()) {
-                out.println("SKIP " + file + ": as " + type + ": " + String.join("; ", problems));
-                left++;
-                continue;
-            }
-            if (aOptions.write()) {
-                migration.write(aConfigDir, config, typed);
-            }
-            ready++;
-            TaskType lookalike = config.only() == null || aOptions.types().containsKey(config.name()) ? null
-                    : TypeMigration.lookalike(config.original(), type);
-            out.println((aOptions.write() ? "WROTE " : "WOULD WRITE ") + file + ": type " + type
-                    + (file.endsWith(".yml") ? ", as " + config.name() + ".json (YAML comments are not kept)" : "")
-                    + (lookalike != null ? " (assumed; if it is called by /" + endpoint(lookalike) + "/, give --type "
-                    + config.name() + "=" + lookalike + ")" : ""));
         }
-        if (!aOptions.write() && ready + left > 0) {
+        if (!aOptions.write() && !configs.isEmpty()) {
             out.println("Nothing written; run " + NAME + " --write");
         }
         return left == 0 ? 0 : 1;
     }
 
-    private TaskType ask(String aFile, TypeMigration.Untyped aConfig) throws IOException {
+    /** Whether the config got (or, without --write, would get) its type. */
+    private boolean addType(Path aConfigDir, TypeMigration.Untyped aConfig, Options aOptions) throws IOException {
+        if (aConfig.problem() != null) {
+            return skip(aConfig, aConfig.problem());
+        }
+        TaskType type = chooseType(aConfig, aOptions);
+        if (type == null) {
+            return skip(aConfig, "can be " + aConfig.candidates() + "; --write asks, or give --type " + aConfig.name() + "=<TYPE>");
+        }
+        JsonObject   typed    = TypeMigration.withType(aConfig.original(), type);
+        // plaintext keys are fine here: the agent hashes them at its first start
+        List<String> problems = validator.validate(aConfig.name(), typed, ConfigCheckMode.PRE_MIGRATION);
+        if (!problems.isEmpty()) {
+            return skip(aConfig, "as " + type + ": " + String.join("; ", problems));
+        }
+        if (aOptions.write()) {
+            migration.write(aConfigDir, aConfig, typed);
+        }
+        String file = fileName(aConfig);
+        out.println((aOptions.write() ? "WROTE " : "WOULD WRITE ") + file + ": type " + type
+                + (file.endsWith(".yml") ? ", as " + aConfig.name() + ".json (YAML comments are not kept)" : "")
+                + assumed(aConfig, type, aOptions));
+        return true;
+    }
+
+    private TaskType chooseType(TypeMigration.Untyped aConfig, Options aOptions) throws IOException {
+        TaskType type = aOptions.types().getOrDefault(aConfig.name(), aConfig.only());
+        return type == null && aOptions.write() ? ask(aConfig) : type;
+    }
+
+    private boolean skip(TypeMigration.Untyped aConfig, String aReason) {
+        out.println("SKIP " + fileName(aConfig) + ": " + aReason);
+        return false;
+    }
+
+    private static String fileName(TypeMigration.Untyped aConfig) {
+        return aConfig.source().getFileName().toString();
+    }
+
+    private static String assumed(TypeMigration.Untyped aConfig, TaskType aType, Options aOptions) {
+        TaskType lookalike = aConfig.only() == null || aOptions.types().containsKey(aConfig.name()) ? null
+                : TypeMigration.lookalike(aConfig.original(), aType);
+        return lookalike == null ? "" : " (assumed; if it is called by /" + endpoint(lookalike) + "/, give --type "
+                + aConfig.name() + "=" + lookalike + ")";
+    }
+
+    private TaskType ask(TypeMigration.Untyped aConfig) throws IOException {
         List<TaskType> candidates = aConfig.candidates();
         out.println();
-        out.println("--- " + aFile);
+        out.println("--- " + fileName(aConfig));
         out.print(TypeMigration.describe(aConfig.original()));
         out.println("The type is the URL this command is called by:");
         for (int i = 0; i < candidates.size(); i++) {
@@ -132,12 +146,21 @@ final class AddTypesCommand {
                 out.println();
                 return null;
             }
-            for (int i = 0; i < candidates.size(); i++) {
-                if (line.trim().equals(String.valueOf(i + 1)) || line.trim().equalsIgnoreCase(candidates.get(i).name())) {
-                    return candidates.get(i);
-                }
+            TaskType answer = answer(line.trim(), candidates);
+            if (answer != null) {
+                return answer;
             }
         }
+    }
+
+    /** The candidate by its number or name; null for anything else. */
+    private static TaskType answer(String aLine, List<TaskType> aCandidates) {
+        for (int i = 0; i < aCandidates.size(); i++) {
+            if (aLine.equals(String.valueOf(i + 1)) || aLine.equalsIgnoreCase(aCandidates.get(i).name())) {
+                return aCandidates.get(i);
+            }
+        }
+        return null;
     }
 
     private static String endpoint(TaskType aType) {
