@@ -71,6 +71,22 @@ public class ConfigRewriteTest {
     }
 
     @Test
+    public void an_escaped_key_does_not_stay_in_a_comment() throws Exception {
+        String escaped = "\"not\\x2da-real-key\"";
+        String text    = "# was " + escaped + "\napiKeys:\n  " + escaped + ": ci\n";
+
+        assertThat(rewrite(text, config -> config.add("apiKeys", json("{\"" + HASH + "\":\"ci\"}")))).doesNotContain("a-real-key").contains(HASH);
+    }
+
+    @Test
+    public void a_broken_yaml_is_refused_without_quoting_it() throws Exception {
+        Path file = Files.writeString(tmp.getRoot().toPath().resolve("x.yml"), "apiKeys:\n  " + KEY + ": [\n");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> ConfigRewrite.write(file, json("{}")))
+                .isInstanceOf(ConfigProblemException.class).hasNoCause().hasMessageNotContaining(KEY);
+    }
+
+    @Test
     public void api_keys_become_keys_in_their_place() throws Exception {
         String text = "# top\ntype: ZIP_ARCHIVE\napiKeys:\n  \"" + HASH + "\": ci\n\n# where\ndir: /opt/x\n";
 

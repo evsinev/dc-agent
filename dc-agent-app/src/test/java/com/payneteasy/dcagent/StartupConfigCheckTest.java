@@ -161,7 +161,7 @@ public class StartupConfigCheckTest {
         String site = Files.readString(dir.resolve("site.json"));
         String menu = Files.readString(dir.resolve("menu.yml"));
         assertThat(site).contains(com.payneteasy.dcagent.core.config.validation.ApiKeyHash.hash("k")).doesNotContain("\"k\"");
-        assertThat(menu).contains(com.payneteasy.dcagent.core.config.validation.ApiKeyHash.hash("menu-key")).doesNotContain("menu-key\"");
+        assertThat(menu).contains(com.payneteasy.dcagent.core.config.validation.ApiKeyHash.hash("menu-key")).doesNotContain("menu-key");
         assertThat(dir.resolve("menu.json")).doesNotExist();
 
         startAndStop(dir);
