@@ -312,7 +312,7 @@ not accept **does not start**. Before replacing the jar on a host:
 
    A missing `"type"` is added by the agent itself at its first start (since 1.14.5), and
    `check-config` shows which: `At start the agent will rewrite site.json: type ZIP_ARCHIVE added`.
-   The start is refused only for a config that can be of several types. `add-types` (since 1.14.3) is
+   The start is refused only for a config that can be of several types or has `keys` (they came with 1.12). `add-types` (since 1.14.3) is
    for those, for an assumed type that is wrong, and for the sandboxed agent, whose configs are
    read-only. Without `--write` it only shows the plan; with it, a config that can be of several types is shown without its keys and you choose
    from a list. The calls in the agent's log (`/var/log/dc-agent`, or `--logs <dir>`; agents 1.6–1.8 log

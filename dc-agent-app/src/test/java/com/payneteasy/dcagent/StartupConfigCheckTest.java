@@ -64,7 +64,7 @@ public class StartupConfigCheckTest {
         Files.writeString(dir.resolve("menu.yml"), "# the menu\napiKeys:\n  menu-key: ci\ndir: /opt/menu # here\n");
 
         ByteArrayOutputStream check = new ByteArrayOutputStream();
-        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(check, true, UTF_8))).isZero();
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(check, true, UTF_8), false)).isZero();
         assertThat(check.toString(UTF_8)).contains("At start the agent will rewrite menu.yml: type ZIP_ARCHIVE added (assumed")
                 .contains("site.json: 1 plaintext key(s) hashed");
         assertThat(Files.readString(dir.resolve("site.json"))).doesNotContain("type");
@@ -89,6 +89,16 @@ public class StartupConfigCheckTest {
         assertThat(DcAgentApplication.sandboxTypeProblems(types, false)).isEmpty();
         assertThat(DcAgentApplication.sandboxTypeProblems(types, true)).singleElement().asString()
                 .isEqualTo("site.json: no \"type\", and the sandboxed agent cannot write it; run add-types --write");
+    }
+
+    @Test
+    public void check_config_refuses_plaintext_keys_where_the_sandboxed_agent_cannot_hash_them() throws Exception {
+        Path dir = configDir();
+        Files.writeString(dir.resolve("site.json"), GOOD);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(out, true, UTF_8), true)).isEqualTo(1);
+        assertThat(out.toString(UTF_8)).contains("the sandboxed agent cannot rewrite its configs").doesNotContain("At start the agent will rewrite");
     }
 
     @Test
@@ -141,12 +151,12 @@ public class StartupConfigCheckTest {
         Files.writeString(dir.resolve("site.json"), GOOD);
 
         ByteArrayOutputStream good = new ByteArrayOutputStream();
-        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(good, true, UTF_8))).isZero();
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(good, true, UTF_8), false)).isZero();
         assertThat(good.toString(UTF_8)).contains("OK: ").contains("At start the agent will rewrite site.json: 1 plaintext key(s) hashed");
 
         Files.writeString(dir.resolve("typo.json"), "{\"type\":\"ZIP_ARHCIVE\",\"apiKeys\":{\"k\":\"ci\"},\"dir\":\"/opt/site\"}");
         ByteArrayOutputStream bad = new ByteArrayOutputStream();
-        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(bad, true, UTF_8))).isEqualTo(1);
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(bad, true, UTF_8), false)).isEqualTo(1);
         assertThat(bad.toString(UTF_8)).contains("1 problem(s)").contains("  - typo.json: unknown \"type\"");
     }
 
@@ -154,7 +164,7 @@ public class StartupConfigCheckTest {
     public void check_config_of_a_missing_dir_is_1_not_an_empty_ok() {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
 
-        assertThat(DcAgentApplication.checkConfig(config(), tmp.getRoot().toPath().resolve("absent"), new PrintStream(out, true, UTF_8)))
+        assertThat(DcAgentApplication.checkConfig(config(), tmp.getRoot().toPath().resolve("absent"), new PrintStream(out, true, UTF_8), false))
                 .isEqualTo(1);
     }
 
@@ -298,7 +308,7 @@ public class StartupConfigCheckTest {
         Files.writeString(dir.resolve("menu.yml"), "type: ZIP_ARCHIVE\napiKeys:\n  menu-key: ci\ndir: /opt/menu\n");
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(out, true, UTF_8))).isZero();
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(out, true, UTF_8), false)).isZero();
 
         assertThat(out.toString(UTF_8)).contains("menu.yml: 1 plaintext key(s) hashed");
         assertThat(Files.readString(dir.resolve("site.json"))).isEqualTo(GOOD);
@@ -342,7 +352,7 @@ public class StartupConfigCheckTest {
         Files.writeString(dir.resolve("site.json"), big);
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(out, true, UTF_8))).isEqualTo(1);
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(out, true, UTF_8), false)).isEqualTo(1);
         assertThat(out.toString(UTF_8)).contains("with its keys hashed it would be");
 
         assertThatThrownBy(() -> new DcAgentApplication().start(config(), dir.toFile()))
@@ -397,7 +407,7 @@ public class StartupConfigCheckTest {
         assertThat(DcAgentApplication.migrateKeys(config(), dir, true, new PrintStream(write, true, UTF_8))).isZero();
         assertThat(Files.readString(dir.resolve("site.json"))).contains("\"keys\"").contains(hash).doesNotContain("apiKeys");
         ByteArrayOutputStream check = new ByteArrayOutputStream();
-        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(check, true, UTF_8))).isZero();
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(check, true, UTF_8), false)).isZero();
     }
 
     @Test
@@ -409,24 +419,24 @@ public class StartupConfigCheckTest {
 
         // no issuer file yet: a problem, the agent would not start
         ByteArrayOutputStream missing = new ByteArrayOutputStream();
-        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(missing, true, UTF_8))).isEqualTo(1);
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(missing, true, UTF_8), false)).isEqualTo(1);
         assertThat(missing.toString(UTF_8)).contains("gitlab-example.json is missing");
 
         Files.writeString(keys.resolve("gitlab-example.json"), new TestTokens(2048).issuerFile(java.time.Instant.now().toString()), UTF_8);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(out, true, UTF_8))).isZero();
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(out, true, UTF_8), false)).isZero();
         assertThat(out.toString(UTF_8)).contains("Warning: site.json: keys[0] (gitlab-ci).rules[0]: no ref_protected")
                 .contains("no pipeline_source").contains("OK:").doesNotContain("fetch-jwks timer");
 
         Files.writeString(keys.resolve("gitlab-example.json"), new TestTokens(2048).issuerFile("2026-01-01T00:00:00Z"), UTF_8);
         ByteArrayOutputStream stale = new ByteArrayOutputStream();
-        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(stale, true, UTF_8))).isZero();
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(stale, true, UTF_8), false)).isZero();
         assertThat(stale.toString(UTF_8)).contains("is the fetch-jwks timer running?").doesNotContain("writable by group");
 
         // whoever can write the keys directory chooses the keys: a warning
         Files.setPosixFilePermissions(keys, java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxr-x"));
         ByteArrayOutputStream loose = new ByteArrayOutputStream();
-        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(loose, true, UTF_8))).isZero();
+        assertThat(DcAgentApplication.checkConfig(config(), dir, new PrintStream(loose, true, UTF_8), false)).isZero();
         assertThat(loose.toString(UTF_8)).contains("is writable by group or others");
     }
 

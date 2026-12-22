@@ -175,6 +175,8 @@ public class TypeMigrationTest {
             java.nio.file.Files.writeString(dir.resolve(name + ".json"), "{\"apiKeys\":{},\"dir\":\"/opt/site\"}");
         }
 
+        java.nio.file.Files.writeString(dir.resolve("modern.json"), "{\"keys\":[],\"dir\":\"/opt/site\"}");
+
         java.util.Map<java.nio.file.Path, TypeMigration.Typed> typed = new TypeMigration().planStart(dir, java.util.Map.of(
                 "zipped", java.util.Set.of(TaskType.ZIP_DIRS), "logged", java.util.Set.of(TaskType.ZIP_ARCHIVE)));
 

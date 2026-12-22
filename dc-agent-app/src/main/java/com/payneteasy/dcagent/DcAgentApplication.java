@@ -115,7 +115,7 @@ public class DcAgentApplication {
             try {
                 checkConfigDirVariable(System.getenv(CONFIG_DIR_VARIABLE), System.getProperty(CONFIG_DIR_VARIABLE));
                 IStartupConfig config = StartupParametersFactory.getStartupParameters(IStartupConfig.class);
-                return checkConfig(config, CONFIG_DIR, System.out);
+                return checkConfig(config, CONFIG_DIR, System.out, com.payneteasy.dcagent.systemd.SystemdUnitCommand.isInstalled());
             } catch (Exception e) {
                 System.out.println("check-config failed: " + e.getMessage());
                 return 1;
@@ -371,8 +371,9 @@ public class DcAgentApplication {
         return problems;
     }
 
-    /** {@code check-config}: the start-up check of the config directory, printed; 0 when there is no problem. */
-    static int checkConfig(IStartupConfig aConfig, Path aConfigDir, PrintStream aOut) {
+    /** {@code check-config}: the start-up check of the config directory, printed; 0 when there is no problem.
+     * {@code aSandboxed}: the agent of this host cannot write its configs. */
+    static int checkConfig(IStartupConfig aConfig, Path aConfigDir, PrintStream aOut, boolean aSandboxed) {
         CommandConfigValidator validator = commandConfigValidator(aConfig, aConfigDir);
         List<String>           warnings  = new java.util.ArrayList<>();
         Map<Path, TypeMigration.Typed> types = startTypes(aConfigDir);
@@ -385,11 +386,15 @@ public class DcAgentApplication {
                 ApiKeyMigration              migration = new ApiKeyMigration();
                 List<ApiKeyMigration.Change> changes   = migration.plan(aConfigDir, typedConfigs(types));
                 problems.addAll(typeProblems(types));
-                problems.addAll(sandboxTypeProblems(types, com.payneteasy.dcagent.systemd.SystemdUnitCommand.isInstalled()));
+                problems.addAll(sandboxTypeProblems(types, aSandboxed));
                 problems.addAll(migration.problems(changes));
                 types.values().forEach(type -> planned.add(type.report()));
                 for (ApiKeyMigration.Change change : changes) {
                     planned.add(change.report());
+                    if (aSandboxed) {
+                        problems.add(change.report() + " — the sandboxed agent cannot rewrite its configs: hash the keys first"
+                                + " (start the agent once outside the sandbox, or " + HASH_KEY + ")");
+                    }
                     for (String problem : validator.validate(change.name(), change.migrated(), ConfigCheckMode.STRICT)) {
                         problems.add(change.name() + ".json (after hashing): " + problem);
                     }

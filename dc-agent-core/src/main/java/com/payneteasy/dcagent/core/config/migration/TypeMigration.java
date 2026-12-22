@@ -60,12 +60,13 @@ public class TypeMigration {
         }
     }
 
-    /** What the agent adds at start, by file; a config that can be of several types is left to a person. */
+    /** What the agent adds at start, by file; a config that can be of several types is left to a
+     * person, and so is one with {@code keys}: they came with 1.12, so it is no config from before 1.9. */
     public Map<Path, Typed> planStart(Path aConfigDir, Map<String, Set<TaskType>> aCalled) throws IOException {
         Map<Path, Typed> typed = new TreeMap<>();
         for (Untyped config : plan(aConfigDir, aCalled)) {
             TaskType type = config.only();
-            if (type != null) {
+            if (type != null && !config.original().has("keys")) {
                 typed.put(config.source(), new Typed(config, type, withType(config.original(), type)));
             }
         }

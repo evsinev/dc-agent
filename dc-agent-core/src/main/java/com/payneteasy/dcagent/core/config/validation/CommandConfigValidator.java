@@ -177,7 +177,7 @@ public class CommandConfigValidator {
     private static TaskType type(JsonObject aObject, List<String> aProblems) {
         JsonElement element = aObject.get(TYPE);
         if (element == null || element.isJsonNull()) {
-            aProblems.add("no \"type\"; add the type of the command, e.g. \"type\": \"ZIP_ARCHIVE\" (it is never guessed)");
+            aProblems.add("no \"type\"; add the type of the command, e.g. \"type\": \"ZIP_ARCHIVE\" (dc-agent add-types lists the possible ones)");
             return null;
         }
         if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
