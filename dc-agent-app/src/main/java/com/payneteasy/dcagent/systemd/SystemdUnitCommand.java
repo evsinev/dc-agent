@@ -214,6 +214,11 @@ public final class SystemdUnitCommand {
                 result.lines().stream().filter(l -> !l.contains("ersInvocationHandler")).toList()));
     }
 
+    /** Whether the agent of this host runs in the sandbox, where its configs are read-only. */
+    public static boolean isInstalled() {
+        return Files.exists(DropIn.INSTALLED);
+    }
+
     /** For check-config: a warning when an installed drop-in no longer matches; null when fine or none. */
     public static String staleWarning(IStartupConfig aConfig, Path aConfigDir, String aVersion,
                                       Function<IStartupConfig, List<String>> aValidation,

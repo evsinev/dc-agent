@@ -81,6 +81,36 @@ public class StartupConfigCheckTest {
     }
 
     @Test
+    public void a_missing_type_is_a_problem_where_the_sandboxed_agent_cannot_write_it() throws Exception {
+        Path dir = configDir();
+        Files.writeString(dir.resolve("site.json"), "{\"apiKeys\":{},\"dir\":\"/opt/site\"}");
+        var types = new com.payneteasy.dcagent.core.config.migration.TypeMigration().planStart(dir, java.util.Map.of());
+
+        assertThat(DcAgentApplication.sandboxTypeProblems(types, false)).isEmpty();
+        assertThat(DcAgentApplication.sandboxTypeProblems(types, true)).singleElement().asString()
+                .isEqualTo("site.json: no \"type\", and the sandboxed agent cannot write it; run add-types --write");
+    }
+
+    @Test
+    public void the_start_says_what_to_do_when_it_cannot_write_a_type() throws Exception {
+        org.junit.Assume.assumeFalse("root".equals(System.getProperty("user.name")));
+        Path   dir     = configDir();
+        String untyped = "{\"apiKeys\":{\"k\":\"ci\"},\"dir\":\"/opt/site\"}";
+        Files.writeString(dir.resolve("site.json"), untyped);
+        Files.createFile(dir.resolve(DcAgentApplication.CONFIG_LOCK)); // as in the sandbox: only the lock is writable
+        Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("r-xr-xr-x"));
+        DcAgentApplication app = new DcAgentApplication();
+        try {
+            assertThatThrownBy(() -> app.start(config(), dir.toFile()))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("site.json: no \"type\", and the agent cannot write it, run add-types --write");
+            assertThat(Files.readString(dir.resolve("site.json"))).isEqualTo(untyped);
+        } finally {
+            app.releaseConfigLock();
+            Files.setPosixFilePermissions(dir, java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
+
+    @Test
     public void a_config_of_several_possible_types_refuses_the_start_and_no_other_is_written() throws Exception {
         Path   dir     = configDir();
         String untyped = "{\"apiKeys\":{\"k\":\"ci\"},\"dir\":\"/opt/site\"}";

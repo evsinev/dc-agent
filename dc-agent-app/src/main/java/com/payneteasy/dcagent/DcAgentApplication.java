@@ -385,6 +385,7 @@ public class DcAgentApplication {
                 ApiKeyMigration              migration = new ApiKeyMigration();
                 List<ApiKeyMigration.Change> changes   = migration.plan(aConfigDir, typedConfigs(types));
                 problems.addAll(typeProblems(types));
+                problems.addAll(sandboxTypeProblems(types, com.payneteasy.dcagent.systemd.SystemdUnitCommand.isInstalled()));
                 problems.addAll(migration.problems(changes));
                 types.values().forEach(type -> planned.add(type.report()));
                 for (ApiKeyMigration.Change change : changes) {
@@ -397,10 +398,10 @@ public class DcAgentApplication {
                 problems.add("the migration cannot be planned (" + e.getClass().getSimpleName() + ")");
             }
         }
-        for (String change : planned) {
-            aOut.println("At start the agent will rewrite " + change);
-        }
         if (problems.isEmpty()) {
+            for (String change : planned) {
+                aOut.println("At start the agent will rewrite " + change);
+            }
             try {
                 String stale = com.payneteasy.dcagent.systemd.SystemdUnitCommand.staleWarning(aConfig, aConfigDir, version(),
                         c -> sandboxProblems(c, aConfigDir), c -> sandboxPathPolicy(c, aConfigDir));
@@ -815,13 +816,19 @@ public class DcAgentApplication {
         return problems;
     }
 
+    /** For check-config, which runs outside the sandbox: the start inside it could not write the types. */
+    static List<String> sandboxTypeProblems(Map<Path, TypeMigration.Typed> aTypes, boolean aSandboxed) {
+        return aSandboxed ? aTypes.keySet().stream().map(file -> file.getFileName()
+                + ": no \"type\", and the sandboxed agent cannot write it; run " + AddTypesCommand.NAME + " --write").toList() : List.of();
+    }
+
     private static void addTypes(Map<Path, TypeMigration.Typed> aTypes, Path aConfigDir) {
         TypeMigration migration = new TypeMigration();
         for (TypeMigration.Typed type : aTypes.values()) {
             try {
                 migration.write(type.config(), type.typed());
             } catch (java.io.IOException e) { // a sandboxed agent: its configs are read-only
-                refuseOn(List.of(type.config().source().getFileName() + ": no \"type\", and the agent cannot write it ("
+                refuseOn(List.of(type.config().source().getFileName() + ": no \"type\", and the agent cannot write it, run " + AddTypesCommand.NAME + " --write ("
                         + e.getClass().getSimpleName() + ")"), aConfigDir);
             }
             LOG.warn("Migrated {}", type.report());
