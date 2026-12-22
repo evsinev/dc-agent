@@ -9,6 +9,7 @@ import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutDurations;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutStep;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutStepType;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,9 @@ public class ResumeYaml {
     /** What is known about a service now. */
     public record Service(ServiceRunState state, ServiceMark mark) {
     }
+
+    /** Only for an app that the run had nothing but a stop for; the user sees it in the preview. */
+    private static final Duration DEFAULT_STABLE = Duration.ofSeconds(5);
 
     private final Function<String, Service> services;
 
@@ -106,7 +110,7 @@ public class ResumeYaml {
         }
         if (mark.stopped() && mark.startLater() && start < 0) {
             start = update >= 0 ? update + 1 : 0;
-            aSteps.add(start, new RolloutStep(0, RolloutStepType.START, aApp, null, null, ActivationSettings.EMPTY));
+            aSteps.add(start, new RolloutStep(0, RolloutStepType.START, aApp, null, null, verifyOf(aApp, aDefinition)));
         }
         if (mark.pending() != null && start >= 0 && (update < 0 || update > start)) {
             if (update >= 0) {
@@ -121,7 +125,22 @@ public class ResumeYaml {
         return aDefinition.steps().stream()
                 .filter(it -> it.type() == RolloutStepType.UPDATE && aApp.equals(it.app()))
                 .findFirst()
-                .orElseGet(() -> new RolloutStep(0, RolloutStepType.UPDATE, aApp, null, null, new ActivationSettings(ActivateType.HANGUP, null, null)));
+                .orElseGet(() -> new RolloutStep(0, RolloutStepType.UPDATE, aApp, null, null
+                        , new ActivationSettings(ActivateType.HANGUP, null, null).over(verifyOf(aApp, aDefinition))));
+    }
+
+    /** For a step the author has not written: verified like the start and the update of this app that they have. */
+    private static ActivationSettings verifyOf(String aApp, RolloutDefinition aDefinition) {
+        ActivationSettings settings = settingsOf(aApp, RolloutStepType.START, aDefinition).over(settingsOf(aApp, RolloutStepType.UPDATE, aDefinition));
+        boolean            isNew    = aDefinition.steps().stream().noneMatch(it -> it.type() != RolloutStepType.STOP && aApp.equals(it.app()));
+        // no value of its own is fine for a known step: it comes from 'defaults' or 'tasks', and they are copied
+        Duration           stable   = isNew && aDefinition.defaults().stable() == null ? DEFAULT_STABLE : settings.stable();
+        return new ActivationSettings(null, settings.timeout(), stable);
+    }
+
+    private static ActivationSettings settingsOf(String aApp, RolloutStepType aType, RolloutDefinition aDefinition) {
+        int index = indexOf(aDefinition.steps(), aApp, aType);
+        return index < 0 ? ActivationSettings.EMPTY : aDefinition.steps().get(index).settings();
     }
 
     private static int indexOf(List<RolloutStep> aSteps, String aApp, RolloutStepType aType) {

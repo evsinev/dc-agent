@@ -66,8 +66,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 public class RolloutServiceImpl implements IRolloutService {
+
+    private static final long INTERRUPTED_FOR_MS = 7 * 24 * 3_600_000L;
 
     private final RolloutParser    parser   = new RolloutParser();
     private final RolloutPlanner   planner  = new RolloutPlanner();
@@ -125,6 +128,7 @@ public class RolloutServiceImpl implements IRolloutService {
                 , history.stream().filter(it -> it.status().isActive()).findFirst().orElse(null)
                 , unfinished(history)
                 , interrupted(history)
+                , marks.version()
         ));
     }
 
@@ -137,13 +141,31 @@ public class RolloutServiceImpl implements IRolloutService {
         return new RolloutListResponse.Item(aName, parsed.title(), apps, lastRun);
     }
 
-    /** Its services may all be in order, so no mark tells that the rest of it was never done. A later one-off run answers for it. */
-    private static RunSummary interrupted(List<RunSummary> aHistory) {
-        return aHistory.stream()
-                .filter(RunSummary::isOneOff)
-                .findFirst()
-                .filter(it -> it.status() == RunStatus.INTERRUPTED)
-                .orElse(null);
+    /**
+     * One-off runs cut by a restart of the operator. Their services may all be in order, so no mark
+     * tells that the rest was never done. Until a later run has done it, or for a week.
+     */
+    private List<RunSummary> interrupted(List<RunSummary> aHistory) {
+        long oldest = clock.now() - INTERRUPTED_FOR_MS;
+        return IntStream.range(0, aHistory.size())
+                .filter(i -> aHistory.get(i).isOneOff() && aHistory.get(i).status() == RunStatus.INTERRUPTED)
+                .filter(i -> aHistory.get(i).startedAt() > oldest && !aHistory.get(i).unfinishedApps().isEmpty())
+                .filter(i -> aHistory.subList(0, i).stream()
+                        .noneMatch(it -> it.status() == RunStatus.DONE && it.apps().containsAll(aHistory.get(i).unfinishedApps())))
+                .mapToObj(aHistory::get)
+                .toList();
+    }
+
+    /** A process that was told to stop and is still ending is not a running service. */
+    private Map<String, ObservedService> observe(Collection<AppTarget> aTargets) {
+        Map<String, ObservedService> services = new HashMap<>(calls.observe(aTargets));
+        for (AppTarget target : aTargets) {
+            ObservedService service = services.get(target.appName());
+            if (marks.find(target.key()).filter(it -> it.isStopping(service.last())).isPresent()) {
+                services.put(target.appName(), ObservedService.unknown("it was told to stop, and its process has not ended yet; restart it by hand if it never does"));
+            }
+        }
+        return services;
     }
 
     private List<UnfinishedService> unfinished(List<RunSummary> aHistory) {
@@ -215,7 +237,7 @@ public class RolloutServiceImpl implements IRolloutService {
         if (!aMark.stopped()) {
             return false;
         }
-        ServiceRunState state = calls.observe(List.of(aTarget)).get(aTarget.appName()).state();
+        ServiceRunState state = observe(List.of(aTarget)).get(aTarget.appName()).state();
         if (state != ServiceRunState.RUNNING || runs.active().isPresent()) {
             return true;
         }
@@ -257,7 +279,7 @@ public class RolloutServiceImpl implements IRolloutService {
         Collection<AppTarget>        targets  = rollout.targets().values();
         Set<String>                  toCheck  = apps(rollout, RolloutStepType.UPDATE, RolloutStepType.START);
         Map<String, PendingType>     pending  = pending(targets);
-        Map<String, ObservedService> services = calls.observe(targets);
+        Map<String, ObservedService> services = observe(targets);
         Map<String, AppCheck>        checks   = calls.check(targets.stream().filter(it -> toCheck.contains(it.appName())).toList());
         RolloutPlan                  plan     = planner.plan(rollout, checks, services, pending);
 
@@ -425,7 +447,7 @@ public class RolloutServiceImpl implements IRolloutService {
             throw conflict("The YAML of this run is not valid for this version of the operator");
         }
         ResolvedRollout              rollout  = gate.readRepository(() -> resolver.resolve(definition));
-        Map<String, ObservedService> services = calls.observe(rollout.targets().values());
+        Map<String, ObservedService> services = observe(rollout.targets().values());
         ResumeYaml resume = new ResumeYaml(app -> {
             AppTarget target = rollout.targets().get(app);
             return target == null ? null : new ResumeYaml.Service(services.get(app).state(), marks.find(target.key()).orElse(null));

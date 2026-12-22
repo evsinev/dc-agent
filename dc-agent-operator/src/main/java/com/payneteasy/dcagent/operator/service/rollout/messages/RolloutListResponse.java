@@ -11,10 +11,11 @@ import java.util.List;
  * @param active     the run in progress, {@code null} — none
  * @param ignoredFiles files of the directory with a wrong name or extension
  * @param unfinished services that one-off runs have left behind: no rollout of the list shows them
- * @param interrupted the last one-off run when a restart of the operator has interrupted it, or {@code null}
+ * @param interrupted one-off runs cut by a restart of the operator, whose rest nobody has done since
+ * @param marksVersion statuses may be different when it has changed
  */
 public record RolloutListResponse(String dir, RepoHead head, List<Item> rollouts, List<String> ignoredFiles, RunSummary active, List<UnfinishedService> unfinished
-        , RunSummary interrupted) {
+        , List<RunSummary> interrupted, String marksVersion) {
 
     /** @param lastRun the last run of this rollout, {@code null} — none is known */
     public record Item(String name, String title, List<String> apps, RunSummary lastRun) {

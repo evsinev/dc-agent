@@ -1,5 +1,6 @@
 package com.payneteasy.dcagent.operator.service.rollout.plan;
 
+import com.payneteasy.dcagent.operator.service.checktext.CheckReport;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceRunState;
 import com.payneteasy.dcagent.operator.service.rollout.mark.PendingType;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.AppTarget;
@@ -15,9 +16,8 @@ import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutStep;
  * @param overridden      the step has settings of its own
  * @param expectedState   the service before the step
  * @param expectedPending what is pending before the step
- * @param checkText       the normalized check the user has seen, {@code null} when there was none
+ * @param checkHash       fingerprint of the check the user has seen, {@code null} when there was none
  * @param writesFiles     the check has operations
- * @param requireClean    a start that is allowed only while the host matches the task
  * @param startLater      for stop and STOP_START: the rollout starts the service again
  * @param runChanges      the update changes {@code run}: the image or its arguments
  * @param changes         how many operations the check has
@@ -31,9 +31,8 @@ public record PlannedStep(
         , boolean            overridden
         , ServiceRunState    expectedState
         , PendingType        expectedPending
-        , String             checkText
+        , String             checkHash
         , boolean            writesFiles
-        , boolean            requireClean
         , boolean            startLater
         , boolean            runChanges
         , int                changes
@@ -41,10 +40,10 @@ public record PlannedStep(
 ) {
 
     PlannedStep withStartLater(boolean aStartLater) {
-        return new PlannedStep(step, effect, target, settings, overridden, expectedState, expectedPending, checkText, writesFiles, requireClean, aStartLater, runChanges, changes, note);
+        return new PlannedStep(step, effect, target, settings, overridden, expectedState, expectedPending, checkHash, writesFiles, aStartLater, runChanges, changes, note);
     }
 
-    PlannedStep withRequireClean(boolean aRequireClean) {
-        return new PlannedStep(step, effect, target, settings, overridden, expectedState, expectedPending, checkText, writesFiles, aRequireClean, startLater, runChanges, changes, note);
+    PlannedStep withCheck(CheckReport aReport) {
+        return new PlannedStep(step, effect, target, settings, overridden, expectedState, expectedPending, aReport.fingerprint(), writesFiles, startLater, runChanges, changes, note);
     }
 }

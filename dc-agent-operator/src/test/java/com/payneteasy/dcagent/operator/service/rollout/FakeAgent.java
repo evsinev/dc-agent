@@ -42,6 +42,10 @@ public class FakeAgent implements IRolloutAgent {
     public volatile Consumer<String> onCheck     = it -> { };
     public volatile Consumer<String> onView      = it -> { };
 
+    /** Hosts whose service has a {@code down} file: the agent does not tell that it is stopping. */
+    public final Set<String>         downFile    = Collections.synchronizedSet(new HashSet<>());
+    /** Hosts whose process does not end when it is told to stop. */
+    public final Set<String>         slowStop    = Collections.synchronizedSet(new HashSet<>());
     /** Hosts that do not tell since when the service is in its state. */
     public final Set<String>         timeless    = Collections.synchronizedSet(new HashSet<>());
 
@@ -116,8 +120,15 @@ public class FakeAgent implements IRolloutAgent {
                     ? new Process(process.pid + 10_000 + second, process.when + second * 1000, true)
                     : new Process(0, process.when + second * 1000, true);
         }
-        return new ServiceSnapshot(process.pid > 0 ? ServiceStateType.UP : ServiceStateType.DOWN_NORMALLY_UP, null, true, process.pid, timeless.contains(aService.host()) ? 0 : process.when
+        return new ServiceSnapshot(stateOf(aService.host(), process), null, true, process.pid, timeless.contains(aService.host()) ? 0 : process.when
                 , "log of " + aService.host());
+    }
+
+    private ServiceStateType stateOf(String aHost, Process aProcess) {
+        if (downFile.contains(aHost)) {
+            return aProcess.pid > 0 ? ServiceStateType.UP_NORMALLY_DOWN : ServiceStateType.DOWN;
+        }
+        return aProcess.pid > 0 ? ServiceStateType.UP : ServiceStateType.DOWN_NORMALLY_UP;
     }
 
     @Override
@@ -135,7 +146,7 @@ public class FakeAgent implements IRolloutAgent {
             };
             if (start) {
                 processes.put(aService.host(), new Process(nextPid++, clock.now() + 1, true));
-            } else if (aAction == ServiceActionType.DOWN) {
+            } else if (aAction == ServiceActionType.DOWN && !slowStop.contains(aService.host())) {
                 processes.put(aService.host(), new Process(0, clock.now() + 1, false));
             }
         }

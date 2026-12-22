@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.payneteasy.dcagent.core.util.AtomicFiles;
 import com.payneteasy.dcagent.core.util.SafeFiles;
 import com.payneteasy.dcagent.operator.service.error.ReadableException;
+import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceSnapshot;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceAddress;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceKey;
 
@@ -45,17 +46,22 @@ public class ServiceMarkStore {
         return new ArrayList<>(load().values());
     }
 
+    /** Another one after every change of any mark. */
+    public String version() {
+        return Integer.toHexString(all().stream().map(ServiceMark::version).toList().hashCode());
+    }
+
     /** Before a push. */
     public void markPending(ServiceAddress aService, String aAppName, PendingType aType, String aRunId, long aNow) {
         update(aService, aAppName, it -> new ServiceMark(it.agentUrl(), it.serviceName(), it.host(), it.appName(), it.version()
                 , PendingType.max(aType, it.pending()), it.pending() != null ? it.pendingSince() : aNow
-                , it.stopped(), it.stoppedSince(), it.startLater(), aRunId != null ? aRunId : it.runId()));
+                , it.stopped(), it.stoppedSince(), it.stoppedProcess(), it.startLater(), aRunId != null ? aRunId : it.runId()));
     }
 
-    /** Before {@code svc -d}. */
-    public void markStopped(ServiceAddress aService, String aAppName, boolean aStartLater, String aRunId, long aNow) {
+    /** Before {@code svc -d}. @param aProcess the one that is going to stop */
+    public void markStopped(ServiceAddress aService, String aAppName, boolean aStartLater, String aRunId, long aNow, ServiceSnapshot.Process aProcess) {
         update(aService, aAppName, it -> new ServiceMark(it.agentUrl(), it.serviceName(), it.host(), it.appName(), it.version()
-                , it.pending(), it.pendingSince(), true, aNow, aStartLater, aRunId));
+                , it.pending(), it.pendingSince(), true, aNow, aProcess, aStartLater, aRunId));
     }
 
     /** A new process has started after the files were written and is verified. */
@@ -92,7 +98,7 @@ public class ServiceMarkStore {
             return;
         }
         put(new ServiceMark(mark.agentUrl(), mark.serviceName(), mark.host(), mark.appName(), mark.version()
-                , mark.pending(), mark.pendingSince(), false, 0, false, mark.runId()));
+                , mark.pending(), mark.pendingSince(), false, 0, null, false, mark.runId()));
     }
 
     /** {@link #clearStopped} for a decision made some time ago: not if anybody has written the mark since. */
@@ -105,7 +111,7 @@ public class ServiceMarkStore {
     private synchronized void update(ServiceAddress aService, String aAppName, UnaryOperator<ServiceMark> aChange) {
         ServiceMark current = load().get(aService.key());
         ServiceMark base    = current != null ? current : new ServiceMark(aService.key().agentUrl(), aService.serviceName(), aService.host(), aAppName
-                , null, null, 0, false, 0, false, null);
+                , null, null, 0, false, 0, null, false, null);
         put(aChange.apply(base));
     }
 
@@ -115,7 +121,7 @@ public class ServiceMarkStore {
             changed.remove(aMark.key());
         } else {
             changed.put(aMark.key(), new ServiceMark(aMark.agentUrl(), aMark.serviceName(), aMark.host(), aMark.appName(), UUID.randomUUID().toString()
-                    , aMark.pending(), aMark.pendingSince(), aMark.stopped(), aMark.stoppedSince(), aMark.startLater(), aMark.runId()));
+                    , aMark.pending(), aMark.pendingSince(), aMark.stopped(), aMark.stoppedSince(), aMark.stoppedProcess(), aMark.startLater(), aMark.runId()));
         }
         save(changed);
     }

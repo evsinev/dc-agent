@@ -53,14 +53,14 @@ public class ServiceObserver {
             }
             // the host's clock is good enough here: a wrong one only costs a longer or a shorter look
             if (last == null && next.isUp() && clock.now() - next.when() > YOUNG_MS) {
-                return new ObservedService(ServiceRunState.RUNNING, next.describe());
+                return new ObservedService(ServiceRunState.RUNNING, next, next.describe());
             }
             if (last == null) {
                 since = clock.now();
             } else if (!next.process().equals(last.process())) {
-                return new ObservedService(ServiceRunState.RESTARTING, "restarts in a loop");
+                return new ObservedService(ServiceRunState.RESTARTING, next, "restarts in a loop");
             } else if (clock.now() - since >= STOPPED_FOR_MS) {
-                return new ObservedService(next.isUp() ? ServiceRunState.RUNNING : ServiceRunState.STOPPED, next.describe());
+                return new ObservedService(next.isUp() ? ServiceRunState.RUNNING : ServiceRunState.STOPPED, next, next.describe());
             }
             last = next;
             clock.sleep(POLL_MS);

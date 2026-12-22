@@ -37,6 +37,9 @@ import com.payneteasy.dcagent.operator.service.rollout.run.RolloutRuns;
 import com.payneteasy.dcagent.operator.service.rollout.run.RunRecord;
 import com.payneteasy.dcagent.operator.service.rollout.run.RunStatus;
 import com.payneteasy.dcagent.operator.service.rollout.run.RunStore;
+import com.payneteasy.dcagent.operator.service.rollout.messages.RolloutValidateRequest;
+import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceSnapshot;
+import com.payneteasy.dcagent.operator.service.rollout.run.RunSummary;
 import com.payneteasy.dcagent.operator.service.rollout.run.StepRecord;
 import com.payneteasy.dcagent.operator.service.rollout.run.StepStatus;
 import com.payneteasy.dcagent.operator.service.rollout.validate.RolloutValidator;
@@ -51,6 +54,7 @@ import org.junit.rules.TemporaryFolder;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -77,7 +81,7 @@ public class RolloutServiceTest {
 
     private final TestClock    clock = new TestClock();
     private final FakeAgent    agent = new FakeAgent(clock);
-    private final OperatorGate gate  = new OperatorGate();
+    private OperatorGate       gate  = new OperatorGate();
 
     private RepoFixture        repo;
     private File               runsDir;
@@ -111,9 +115,9 @@ public class RolloutServiceTest {
             }
 
             @Override
-            public void markStopped(ServiceAddress aService, String aAppName, boolean aStartLater, String aRunId, long aNow) {
+            public void markStopped(ServiceAddress aService, String aAppName, boolean aStartLater, String aRunId, long aNow, ServiceSnapshot.Process aProcess) {
                 onMark.run();
-                super.markStopped(aService, aAppName, aStartLater, aRunId, aNow);
+                super.markStopped(aService, aAppName, aStartLater, aRunId, aNow, aProcess);
             }
         };
         runs  = new RolloutRuns(new RunStore(runsDir, 200), marks, agent, clock);
@@ -184,7 +188,11 @@ public class RolloutServiceTest {
     }
 
     private String resume(String aRunId) {
-        return service.resume(new RolloutRunIdRequest(aRunId)).yaml();
+        String yaml = service.resume(new RolloutRunIdRequest(aRunId)).yaml();
+        if (!yaml.isEmpty()) {
+            assertThat(service.validate(new RolloutValidateRequest(yaml)).problems()).as(yaml).isEmpty();
+        }
+        return yaml;
     }
 
     private static ServiceAddress address(int aHost) {
@@ -537,11 +545,11 @@ public class RolloutServiceTest {
     @Test
     public void a_status_that_is_late_does_not_clear_a_newer_stop() {
         marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
-        marks.markStopped(address(1), "api-1", true, "old", clock.now());
+        marks.markStopped(address(1), "api-1", true, "old", clock.now(), null);
         AtomicBoolean isNew = new AtomicBoolean();
         agent.onView = it -> {
             if (isNew.compareAndSet(false, true)) {
-                marks.markStopped(address(1), "api-1", true, "new", clock.now());
+                marks.markStopped(address(1), "api-1", true, "new", clock.now(), null);
             }
         };
 
@@ -569,20 +577,123 @@ public class RolloutServiceTest {
     }
 
     @Test
-    public void an_interrupted_one_off_run_is_listed_until_the_next_one() throws Exception {
+    public void an_interrupted_one_off_run_is_listed_until_its_rest_is_done() throws Exception {
         agent.checks.put("host-1", configChange("api"));
         agent.checks.put("host-2", configChange("api"));
-        String id = startRun(preview(HEAD + "steps:\n  - update: api-1\n  - pause: look\n  - update: api-2\n"));
-        await(id, it -> it.getStatus() == RunStatus.PAUSED);
-        assertThat(service.list(VoidRequest.VOID_REQUEST).interrupted()).isNull();
-        ServiceMarkStore oldMarks = marks;
-        RolloutRuns      oldRuns  = runs;
+        String yaml = HEAD + "steps:\n  - update: api-1\n  - pause: look\n  - update: api-2\n";
+        startRun(preview(yaml));
+        RunRecord record = await(runs.list().get(0).runId(), it -> it.getStatus() == RunStatus.PAUSED);
+        assertThat(service.list(VoidRequest.VOID_REQUEST).interrupted()).isEmpty();
+        // the process dies here: only its file is left
+        runsDir = new File(folder.getRoot(), "after-restart");
+        gate    = new OperatorGate();
+        new RunStore(runsDir, 200).save(record);
         start();
 
-        assertThat(oldMarks.all()).as("every updated service is in order").isEmpty();
         assertThat(service.list(VoidRequest.VOID_REQUEST).unfinished()).isEmpty();
-        assertThat(service.list(VoidRequest.VOID_REQUEST).interrupted().runId()).isEqualTo(id);
-        oldRuns.stopRun(id);
+        assertThat(interrupted()).containsExactly(record.getRunId());
+
+        agent.checks.put("host-3", configChange("api"));
+        assertThat(run(HEAD + "steps:\n  - update: api-3\n").getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(interrupted()).as("a run of other apps").containsExactly(record.getRunId());
+
+        assertThat(run(resume(record.getRunId())).getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(interrupted()).isEmpty();
+    }
+
+    private List<String> interrupted() {
+        return service.list(VoidRequest.VOID_REQUEST).interrupted().stream().map(RunSummary::runId).toList();
+    }
+
+    @Test
+    public void a_service_that_is_still_stopping_is_not_running() throws Exception {
+        agent.slowStop.add("host-1");
+        agent.downFile.add("host-1");
+        RunRecord run = run(HEAD + "steps:\n  - stop: api-1\n  - start: api-1\n");
+        assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
+        repo.rollout("restart", HEAD + "steps:\n  - stop: api-1\n  - start: api-1\n");
+        repo.commit("restart");
+
+        assertThat(service.status(new RolloutNameRequest("restart")).status()).isEqualTo(RolloutStatusType.STOPPED_BY_ROLLOUT);
+        assertThat(mark(1).orElseThrow().stopped()).isTrue();
+        assertThat(problems(preview(HEAD + "steps:\n  - update: api-1\n"))).anyMatch(it -> it.contains("told to stop"));
+        assertThat(resume(run.getRunId())).contains("- start: api-1");
+
+        // started by hand: another process
+        agent.running("host-1");
+        assertThat(service.status(new RolloutNameRequest("restart")).status()).isEqualTo(RolloutStatusType.OK);
+        assertThat(marks.all()).isEmpty();
+    }
+
+    @Test
+    public void an_older_preview_does_not_touch_a_service_that_is_still_stopping() throws Exception {
+        agent.slowStop.add("host-1");
+        agent.downFile.add("host-1");
+        agent.checks.put("host-1", configChange("api"));
+        RolloutPreviewResponse preview = preview(HEAD + "steps:\n  - update: api-1\n");
+        assertThat(run(HEAD + "steps:\n  - stop: api-1\n  - start: api-1\n").getStatus()).isEqualTo(RunStatus.FAILED);
+        agent.changes.clear();
+
+        RunRecord run = finish(startRun(preview));
+
+        assertThat(run.getSteps().get(0).getStatusText()).contains("told to stop");
+        assertThat(agent.changes).isEmpty();
+    }
+
+    @Test
+    public void a_service_that_never_got_the_signal_to_stop_is_running() throws Exception {
+        agent.slowStop.add("host-1");
+        assertThat(run(HEAD + "steps:\n  - stop: api-1\n  - start: api-1\n").getStatus()).isEqualTo(RunStatus.FAILED);
+
+        // no 'down' file: an agent would have said UP_WANT_DOWN
+        assertThat(problems(preview(HEAD + "steps:\n  - update: api-1\n"))).isEmpty();
+    }
+
+    @Test
+    public void the_rest_of_stop_start_is_verified_as_the_update_was() throws Exception {
+        agent.checks.put("host-1", configChange("api"));
+        agent.before = it -> {
+            if (it.startsWith("svc -d")) {
+                agent.unreachable.add("host-1");
+            }
+        };
+        String id = startRun(preview("title: roll\nsteps:\n  - update: api-1\n    activate: STOP_START\n    verify: { stable: 10s, timeout: 20s }\n"));
+        assertThat(finish(id).getStatus()).isEqualTo(RunStatus.FAILED);
+        agent.before = it -> { };
+        agent.unreachable.clear();
+        agent.stopped("host-1");
+
+        String yaml = resume(id);
+
+        assertThat(yaml).endsWith("  - start: api-1\n    verify: { timeout: 20s, stable: 10s }\n");
+        assertThat(run(yaml).getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(agent.isRunning("host-1")).isTrue();
+    }
+
+    @Test
+    public void a_start_does_not_bring_files_to_life_that_nobody_has_seen() throws Exception {
+        agent.stopped("host-1");
+        RolloutPreviewResponse preview = preview(HEAD + "steps:\n  - start: api-1\n");
+        agent.checks.put("host-1", configChange("api"));
+
+        assertThat(finish(startRun(preview)).getStatus()).isEqualTo(RunStatus.FAILED);
+        assertThat(agent.changes).isEmpty();
+
+        // the same with changes that the user has seen
+        assertThat(run(HEAD + "steps:\n  - start: api-1\n").getStatus()).isEqualTo(RunStatus.DONE);
+    }
+
+    @Test
+    public void the_list_tells_that_statuses_may_have_changed() {
+        Set<String> versions = new HashSet<>();
+        versions.add(service.list(VoidRequest.VOID_REQUEST).marksVersion());
+        marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
+        versions.add(service.list(VoidRequest.VOID_REQUEST).marksVersion());
+        marks.markStopped(address(1), "api-1", true, "run", clock.now(), null);
+        versions.add(service.list(VoidRequest.VOID_REQUEST).marksVersion());
+
+        assertThat(versions).hasSize(3);
+        assertThat(versions).contains(service.list(VoidRequest.VOID_REQUEST).marksVersion());
     }
 
     @Test
@@ -867,7 +978,7 @@ public class RolloutServiceTest {
 
     @Test
     public void a_stopped_mark_goes_when_the_service_was_started_on_the_host() {
-        marks.markStopped(address(1), "api-1", true, "x", clock.now());
+        marks.markStopped(address(1), "api-1", true, "x", clock.now(), null);
         agent.stopped("host-1");
         assertThat(status().status()).isEqualTo(RolloutStatusType.STOPPED_BY_ROLLOUT);
 

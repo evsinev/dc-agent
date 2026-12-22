@@ -15,12 +15,14 @@ public record RunSummary(
         , long         startedAt
         , long         finishedAt
         , List<String> apps
+        , List<String> unfinishedApps
 ) {
 
     static RunSummary of(RunRecord aRecord) {
         return new RunSummary(aRecord.getRunId(), aRecord.getName(), aRecord.getTitle(), aRecord.getCommit(), aRecord.getSummary(), aRecord.getStatus()
                 , aRecord.getMessage(), aRecord.getStartedAt(), aRecord.getFinishedAt()
-                , aRecord.getSteps().stream().map(StepRecord::getAppName).filter(Objects::nonNull).distinct().toList());
+                , aRecord.getSteps().stream().map(StepRecord::getAppName).filter(Objects::nonNull).distinct().toList()
+                , aRecord.getSteps().stream().filter(it -> !it.getStatus().isFinished()).map(StepRecord::getAppName).filter(Objects::nonNull).distinct().toList());
     }
 
     public boolean isOneOff() {

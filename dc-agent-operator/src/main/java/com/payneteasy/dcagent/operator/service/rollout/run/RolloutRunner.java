@@ -159,11 +159,8 @@ class RolloutRunner {
 
     private StepResult start(PlannedStep aStep, int aIndex) {
         ServiceAddress service = aStep.target().address();
-        if (aStep.effect() == StepEffect.START && aStep.requireClean()) {
-            run.progress(aIndex, "checking the files");
-            if (!agent.check(aStep.target()).isClean()) {
-                throw new StepFailedException("The files on the host differ from the task and may be half-written; a new preview is needed");
-            }
+        if (aStep.effect() == StepEffect.START && aStep.checkHash() != null) {
+            checkSameFiles(aStep, aIndex);
         }
         checkExpected(aStep, aIndex);
         if (aStep.effect() == StepEffect.SKIP) {
@@ -182,7 +179,11 @@ class RolloutRunner {
     private void stopService(PlannedStep aStep, int aIndex) {
         ServiceAddress service = aStep.target().address();
         run.progress(aIndex, "svc " + ServiceActionType.DOWN.getOption());
-        announce(aStep, () -> marks.markStopped(service, aStep.target().appName(), aStep.startLater(), run.runId(), control.now()));
+        ServiceSnapshot before = agent.view(service);
+        if (!before.isUp() && !before.isDown()) {
+            throw new StepFailedException("Cannot tell which process is the current one: " + before.describe());
+        }
+        announce(aStep, () -> marks.markStopped(service, aStep.target().appName(), aStep.startLater(), run.runId(), control.now(), before.process()));
         agent.signal(service, ServiceActionType.DOWN);
         verifier(aIndex).waitStopped(service, aStep.settings());
     }
@@ -220,7 +221,7 @@ class RolloutRunner {
     private void checkSameFiles(PlannedStep aStep, int aIndex) {
         run.progress(aIndex, "checking the files");
         CheckReport report = agent.check(aStep.target());
-        if (!report.unknown().isEmpty() || !Objects.equals(report.normalized(), aStep.checkText())) {
+        if (!report.unknown().isEmpty() || !Objects.equals(report.fingerprint(), aStep.checkHash())) {
             throw new StepFailedException("The host has changed since the preview: the check is different now; a new preview is needed");
         }
     }
@@ -233,6 +234,9 @@ class RolloutRunner {
         }
         run.progress(aIndex, "looking at the service");
         ObservedService service = observer.observe(target.address());
+        if (marks.find(target.key()).filter(it -> it.isStopping(service.last())).isPresent()) {
+            throw new StepFailedException("The service was told to stop and its process has not ended yet; restart it by hand if it never does");
+        }
         // a loop is caught between two crashes or during one of its short lives
         boolean same = service.state() == aStep.expectedState()
                 || aStep.expectedState() == ServiceRunState.RESTARTING && service.state() == ServiceRunState.RUNNING;

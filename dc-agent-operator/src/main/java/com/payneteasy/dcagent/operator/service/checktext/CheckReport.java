@@ -1,6 +1,11 @@
 package com.payneteasy.dcagent.operator.service.checktext;
 
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.List;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * A parsed {@code DOCKER_CHECK} answer.
@@ -16,6 +21,15 @@ public record CheckReport(List<CheckOperation> operations, List<String> info, Li
         operations = List.copyOf(operations);
         info       = List.copyOf(info);
         unknown    = List.copyOf(unknown);
+    }
+
+    /** Of {@code normalized}: the text itself may be large, and only its equality matters later. */
+    public String fingerprint() {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(normalized.getBytes(UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("No SHA-256", e);
+        }
     }
 
     public boolean hasChanges() {

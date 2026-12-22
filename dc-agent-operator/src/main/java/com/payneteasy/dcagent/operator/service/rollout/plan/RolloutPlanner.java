@@ -93,7 +93,7 @@ public class RolloutPlanner {
         }
 
         private static PlannedStep simple(ResolvedStep aStep, StepEffect aEffect) {
-            return new PlannedStep(aStep.step(), aEffect, null, null, false, null, null, null, false, false, false, false, 0, null);
+            return new PlannedStep(aStep.step(), aEffect, null, null, false, null, null, null, false, false, false, 0, null);
         }
 
         private PlannedStep stop(ResolvedStep aStep, int aIndex) {
@@ -191,8 +191,11 @@ public class RolloutPlanner {
             } else if (dirty) {
                 add(warnings, step, "'" + step.app() + "' has changes that this rollout does not write: it starts with the files that are on the host");
             }
-            PlannedStep planned = planned(aStep, StepEffect.START, service, settings, null, null)
-                    .withRequireClean(service.pending != null && !service.updated);
+            PlannedStep planned = planned(aStep, StepEffect.START, service, settings, null, null);
+            if (report != null) {
+                // whatever the user has seen: a start must not bring other files to life
+                planned = planned.withCheck(report);
+            }
             service.state       = ServiceRunState.RUNNING;
             service.pending     = null;
             service.stoppedHere = false;
@@ -264,7 +267,7 @@ public class RolloutPlanner {
         private static PlannedStep planned(ResolvedStep aStep, StepEffect aEffect, Simulated aService, ActivationSettings aSettings, CheckReport aReport, String aNote) {
             boolean runChanges = aReport != null && aReport.operations().stream().anyMatch(it -> ChangeGroups.isRunFile(it, aStep.target()));
             return new PlannedStep(aStep.step(), aEffect, aStep.target(), aSettings, aStep.overridden(), aService.state, aService.pending
-                    , aReport == null ? null : aReport.normalized(), aReport != null && aReport.hasChanges(), false, false, runChanges
+                    , aReport == null ? null : aReport.fingerprint(), aReport != null && aReport.hasChanges(), false, runChanges
                     , aReport == null ? 0 : aReport.operations().size(), aNote);
         }
 
