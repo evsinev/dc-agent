@@ -30,6 +30,11 @@ public record ServiceSnapshot(ServiceStateType state, ServiceErrorType error, bo
         };
     }
 
+    /** A process told to stop looks like any other one until it is gone: the state is about the {@code down} file. */
+    public boolean mayBeStopping() {
+        return state == ServiceStateType.UP_NORMALLY_DOWN;
+    }
+
     private boolean isKnown() {
         // without the time a stopped service looks like a crashing one, and the same process like a new one
         return error == null && state != null && superviseRunning && when > 0;

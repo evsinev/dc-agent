@@ -28,8 +28,8 @@ public class StepRecord {
     private String          verify;
     private ActivateType    activate;
     private boolean         overridden;
-    /** The service had no process before the step. */
-    private boolean         onStopped;
+    /** The service before the step. */
+    private ServiceRunState serviceState;
     private boolean         runChanges;
     private int             changes;
     /** The text of a pause. */
@@ -60,7 +60,7 @@ public class StepRecord {
             record.host        = aStep.target().host();
             record.serviceName = aStep.target().serviceName();
             record.overridden  = aStep.overridden();
-            record.onStopped   = aStep.expectedState() == ServiceRunState.STOPPED;
+            record.serviceState = aStep.expectedState();
             record.runChanges  = aStep.runChanges();
             record.changes     = aStep.changes();
             record.activate    = aStep.step().type() == RolloutStepType.UPDATE ? aStep.settings().activate() : null;

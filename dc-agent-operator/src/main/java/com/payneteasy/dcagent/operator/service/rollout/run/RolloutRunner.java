@@ -153,6 +153,9 @@ class RolloutRunner {
         if (!aBefore.isUp() && (aActivate == ActivateType.RELOAD || !aBefore.isDown())) {
             throw new StepFailedException("Cannot tell which process is the current one: " + aBefore.describe());
         }
+        if (aActivate == ActivateType.RELOAD && aBefore.mayBeStopping()) {
+            throw new StepFailedException("Not reloaded: the service has a 'down' file, its agent cannot tell a process that is being stopped");
+        }
         signal(service, aIndex, switch (aActivate) {
             case HANGUP, RELOAD -> ServiceActionType.HANGUP;
             case TERMINATE      -> ServiceActionType.TERMINATE;
@@ -221,6 +224,7 @@ class RolloutRunner {
     private void signal(ServiceAddress aService, int aIndex, ServiceActionType aAction) {
         // the last moment to stop without a change
         control.checkStop();
+        marks.renew(aService.key(), run.runId());
         run.progress(aIndex, "svc " + aAction.getOption());
         agent.signal(aService, aAction);
     }
@@ -230,7 +234,12 @@ class RolloutRunner {
         ServiceKey key = aStep.target().key();
         if (plan.stream().skip(aIndex + 1L).anyMatch(it -> it.effect() == StepEffect.START && it.target().key().equals(key))) {
             run.progress(aIndex, "checking the files for the start");
-            written.put(key, agent.check(aStep.target()).fingerprint());
+            CheckReport report = agent.check(aStep.target());
+            if (!report.unknown().isEmpty()) {
+                throw new StepFailedException("The files are written, but the check has lines this operator does not understand, so a later start could not be verified: "
+                        + String.join(" | ", report.unknown()));
+            }
+            written.put(key, report.fingerprint());
         }
     }
 

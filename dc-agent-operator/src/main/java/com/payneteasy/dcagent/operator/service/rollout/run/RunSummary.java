@@ -1,5 +1,6 @@
 package com.payneteasy.dcagent.operator.service.rollout.run;
 
+import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceRunState;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.RolloutStepType;
 
 import java.util.LinkedHashSet;
@@ -39,9 +40,11 @@ public record RunSummary(
     private static List<String> doneSteps(List<StepRecord> aSteps) {
         Set<String> done = new LinkedHashSet<>();
         for (StepRecord step : aSteps) {
-            if (step.getAppName() != null && step.getStatus().isFinished()) {
+            // skipped because nothing changes, but the service is not in order
+            boolean isLoop = step.getStatus() == StepStatus.SKIPPED && step.getServiceState() == ServiceRunState.RESTARTING;
+            if (step.getAppName() != null && step.getStatus().isFinished() && !isLoop) {
                 done.add(text(step.getType(), step));
-                if (step.getType() == RolloutStepType.UPDATE && !step.isOnStopped()) {
+                if (step.getType() == RolloutStepType.UPDATE && step.getServiceState() != ServiceRunState.STOPPED) {
                     done.add(text(RolloutStepType.START, step));
                 }
             }

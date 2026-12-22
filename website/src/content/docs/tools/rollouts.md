@@ -56,7 +56,7 @@ set, must be one of the `DOCKER` types.
 | `HANGUP` | files, `svc -h` | The process exits on HUP and supervise starts it again |
 | `TERMINATE` | files, `svc -t` | The process must be ended with TERM |
 | `STOP_START` | `svc -d`, files, `svc -u` | Files must not change under a running process |
-| `RELOAD` | files, `svc -h` | The **same** process rereads its files on HUP. Allowed only for changes inside `dirConfig` directories; not for a file there that is also mounted by itself |
+| `RELOAD` | files, `svc -h` | The **same** process rereads its files on HUP. Allowed only for changes inside `dirConfig` directories; not for a file there that is also mounted by itself, and not for a service with a `down` file: its agent cannot tell a process that is being stopped |
 
 `verify` says when a step is done:
 
@@ -100,7 +100,6 @@ steps:
   preview showed, the run stops before it changes anything.
 - The first failure ends the run. Nothing is rolled back, and a stopped service is not started by
   itself. **Preview the rest** on the run page opens what is left as a one-off rollout with its own preview.
-  When all of it does not fit into one rollout, the last apps are left out: continue the same run once more.
 - A one-off rollout cut by a restart of the operator stays on the list until later runs have done every
   step it has not finished, or for a week.
 - After a push the operator checks the app once more if the rollout starts it later: a start is refused

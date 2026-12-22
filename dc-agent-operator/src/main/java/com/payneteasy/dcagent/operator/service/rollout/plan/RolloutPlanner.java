@@ -5,6 +5,7 @@ import com.payneteasy.dcagent.operator.service.checktext.CheckOperationType;
 import com.payneteasy.dcagent.operator.service.checktext.CheckReport;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ObservedService;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceRunState;
+import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceSnapshot;
 import com.payneteasy.dcagent.operator.service.rollout.mark.PendingType;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.AppTarget;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ResolvedRollout;
@@ -216,6 +217,10 @@ public class RolloutPlanner {
             RolloutStep step = aStep.step();
             if (aService.state == ServiceRunState.RESTARTING) {
                 add(problems, step, "'" + step.app() + "' restarts in a loop, there is no process to reload; use 'activate: HANGUP'");
+            }
+            ServiceSnapshot last = services.get(step.app()).last();
+            if (last != null && last.mayBeStopping()) {
+                add(problems, step, "The service of '" + step.app() + "' has a 'down' file, its agent cannot tell a process that is being stopped, so RELOAD cannot be verified; use 'activate: HANGUP'");
             }
             if (aService.pending == PendingType.RESTART) {
                 add(problems, step, "'" + step.app() + "' already waits for a restart from an earlier push, RELOAD is not enough; use 'activate: HANGUP'");

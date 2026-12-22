@@ -1,5 +1,6 @@
 package com.payneteasy.dcagent.operator.service.rollout.run;
 
+import com.payneteasy.dcagent.operator.service.error.ReadableException;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceRunState;
 import com.payneteasy.dcagent.operator.service.rollout.mark.ServiceMark;
 import com.payneteasy.dcagent.operator.service.rollout.yaml.ActivateType;
@@ -41,29 +42,25 @@ public class ResumeYaml {
         services = aServices;
     }
 
-    /** @return empty when nothing is left to do; without the last apps when all of them do not fit into one rollout */
+    /** @return empty when nothing is left to do */
     public Optional<String> create(RunRecord aRecord, RolloutDefinition aDefinition) {
-        List<RolloutStep> steps  = remaining(aRecord, aDefinition);
-        boolean           isPart = false;
-        while (!steps.isEmpty()) {
-            String yaml = yaml(aRecord, aDefinition, steps, isPart);
-            if (steps.size() <= RolloutParser.MAX_STEPS && yaml.getBytes(UTF_8).length <= RolloutParser.MAX_BYTES) {
-                return Optional.of(yaml);
-            }
-            isPart = true;
-            // all steps of an app: a stop must not be left without its start
-            String last = steps.stream().map(RolloutStep::app).filter(Objects::nonNull).reduce((a, b) -> b).orElseThrow();
-            steps.removeIf(it -> last.equals(it.app()));
-            while (!steps.isEmpty() && !steps.get(steps.size() - 1).type().hasApp()) {
-                steps.remove(steps.size() - 1);
-            }
+        List<RolloutStep> steps = remaining(aRecord, aDefinition);
+        if (steps.isEmpty()) {
+            return Optional.empty();
         }
-        return Optional.empty();
+        String yaml = yaml(aRecord, aDefinition, steps);
+        int    size = yaml.getBytes(UTF_8).length;
+        if (steps.size() > RolloutParser.MAX_STEPS || size > RolloutParser.MAX_BYTES) {
+            // a part of it would be offered again and again: nothing links a run to the one it continues
+            throw new ReadableException("What is left does not fit into one rollout: " + steps.size() + " steps, " + size + " bytes; the limits are "
+                    + RolloutParser.MAX_STEPS + " and " + RolloutParser.MAX_BYTES + ". Start the stopped services from their pages, then run the rest of the YAML in parts", null);
+        }
+        return Optional.of(yaml);
     }
 
-    private String yaml(RunRecord aRecord, RolloutDefinition aDefinition, List<RolloutStep> aSteps, boolean aPart) {
+    private static String yaml(RunRecord aRecord, RolloutDefinition aDefinition, List<RolloutStep> aSteps) {
         StringBuilder yaml  = new StringBuilder();
-        String        title = (aPart ? "Continue, a part: " : "Continue: ") + aRecord.getTitle().replaceFirst("^Continue(, a part)?: ", "");
+        String        title = aRecord.getTitle().startsWith("Continue: ") ? aRecord.getTitle() : "Continue: " + aRecord.getTitle();
         yaml.append("title: ").append(quote(title.length() > 200 ? title.substring(0, 200) : title)).append('\n');
         if (aDefinition.requiredCommit() != null) {
             yaml.append("requires: { commit: \"").append(aDefinition.requiredCommit()).append("\" }\n");

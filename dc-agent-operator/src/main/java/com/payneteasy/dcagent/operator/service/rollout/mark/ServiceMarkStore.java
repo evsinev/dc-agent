@@ -5,7 +5,6 @@ import com.google.gson.GsonBuilder;
 import com.payneteasy.dcagent.core.util.AtomicFiles;
 import com.payneteasy.dcagent.core.util.SafeFiles;
 import com.payneteasy.dcagent.operator.service.error.ReadableException;
-import com.payneteasy.dcagent.core.remote.agent.controlplane.model.ServiceStateType;
 import com.payneteasy.dcagent.operator.service.rollout.agent.ServiceSnapshot;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceAddress;
 import com.payneteasy.dcagent.operator.service.rollout.resolve.ServiceKey;
@@ -14,7 +13,6 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,9 +33,6 @@ public class ServiceMarkStore {
     private final File file;
 
     private Map<ServiceKey, ServiceMark> marks;
-
-    /** Told to stop by hand. Not on disk: it matters only for as long as the process is ending. */
-    private final Map<ServiceKey, ServiceSnapshot.Process> stoppedByHand = new HashMap<>();
 
     public ServiceMarkStore(File aDir) {
         file = new File(aDir, "marks.json").getAbsoluteFile();
@@ -69,24 +64,18 @@ public class ServiceMarkStore {
                 , it.pending(), it.pendingSince(), true, aNow, aProcess, aStartLater, aRunId));
     }
 
-    /** Before a manual {@code svc -d}. */
-    public synchronized void noteStoppedByHand(ServiceKey aKey, ServiceSnapshot.Process aProcess) {
-        stoppedByHand.put(aKey, aProcess);
-    }
-
     /**
-     * Whether the running process may still be ending. An agent says it itself, except for a service
+     * Whether the process that a rollout has told to stop may still be ending. An agent says it itself, except for a service
      * with a {@code down} file: that one is UP_NORMALLY_DOWN until its process is gone.
      *
      * @param aNow {@code null} when the service is not known
      */
     public synchronized boolean isStopping(ServiceKey aKey, ServiceSnapshot aNow) {
-        if (aNow == null || aNow.state() != ServiceStateType.UP_NORMALLY_DOWN) {
+        if (aNow == null || !aNow.mayBeStopping()) {
             return false;
         }
         ServiceMark mark = load().get(aKey);
-        return mark != null && mark.stopped() && aNow.process().equals(mark.stoppedProcess())
-                || aNow.process().equals(stoppedByHand.get(aKey));
+        return mark != null && mark.stopped() && aNow.process().equals(mark.stoppedProcess());
     }
 
     /** A new process has started after the files were written and is verified. */
@@ -95,6 +84,18 @@ public class ServiceMarkStore {
             Map<ServiceKey, ServiceMark> changed = new LinkedHashMap<>(load());
             changed.remove(aKey);
             save(changed);
+        }
+    }
+
+    /**
+     * Before a signal of a rollout to a service with a mark. The mark is a new one from now on: who
+     * watches a signal sent earlier by hand must not clear it when the process of this run appears.
+     */
+    public synchronized void renew(ServiceKey aKey, String aRunId) {
+        ServiceMark mark = load().get(aKey);
+        if (mark != null) {
+            put(new ServiceMark(mark.agentUrl(), mark.serviceName(), mark.host(), mark.appName(), mark.version()
+                    , mark.pending(), mark.pendingSince(), mark.stopped(), mark.stoppedSince(), mark.stoppedProcess(), mark.startLater(), aRunId));
         }
     }
 

@@ -600,6 +600,13 @@ public class RolloutServiceTest {
         agent.checks.put("host-3", configChange("api"));
         assertThat(run(HEAD + "steps:\n  - start: api-2\n  - update: api-3\n").getStatus()).isEqualTo(RunStatus.DONE);
         assertThat(interrupted()).as("another step of the same app").containsExactly(record.getRunId());
+        agent.crashing.add("host-2");
+        agent.checks.remove("host-2");
+        agent.checks.put("host-3", configChange("api"));
+        assertThat(run(HEAD + "steps:\n  - update: api-2\n  - update: api-3\n").getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(interrupted()).as("skipped, and restarts in a loop").containsExactly(record.getRunId());
+        agent.crashing.clear();
+        agent.checks.put("host-2", configChange("api"));
 
         assertThat(run(resume(record.getRunId())).getStatus()).isEqualTo(RunStatus.DONE);
         assertThat(interrupted()).isEmpty();
@@ -706,40 +713,67 @@ public class RolloutServiceTest {
     }
 
     @Test
-    public void a_service_that_is_stopping_after_a_manual_signal_is_not_touched() throws Exception {
+    public void reload_is_refused_when_a_stopping_process_cannot_be_told() throws Exception {
+        String yaml = "title: t\nsteps:\n  - update: api-1\n    activate: RELOAD\n    verify: { stable: 5s }\n";
+        agent.reloading.add("host-1");
         agent.slowStop.add("host-1");
-        agent.downFile.add("host-1");
         agent.checks.put("host-1", configChange("api"));
-        RolloutPreviewResponse preview = preview(HEAD + "steps:\n  - update: api-1\n");
+        assertThat(problems(preview(yaml))).isEmpty();
+        RolloutPreviewResponse preview = preview(yaml);
+
+        // a 'down' file, and then a stop by hand that has not ended yet
+        agent.downFile.add("host-1");
         manual.signal(address(1), ServiceActionType.DOWN, () -> agent.signal(address(1), ServiceActionType.DOWN));
-        agent.changes.clear();
+
+        assertThat(problems(preview(yaml))).singleElement().asString().contains("'down' file", "use 'activate: HANGUP'");
+        RunRecord run = finish(startRun(preview));
+        assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
+        assertThat(agent.changes).doesNotContain("svc -h host-1");
+        assertThat(mark(1).orElseThrow().pending()).isNotNull();
+    }
+
+    @Test
+    public void a_watcher_of_an_older_signal_does_not_clear_the_mark_of_a_run() throws Exception {
+        List<Runnable> watchers = new ArrayList<>();
+        ManualChanges  changes  = new ManualChanges(gate, marks, agent, clock, watchers::add);
+        marks.markPending(address(1), "api-1", PendingType.RESTART, null, clock.now());
+        changes.signal(address(1), ServiceActionType.UP, () -> agent.signal(address(1), ServiceActionType.UP));
+        agent.before = it -> {
+            if (it.startsWith("svc -t")) {
+                agent.crashing.add("host-1");
+            }
+        };
+        RunRecord run = run("title: t\nsteps:\n  - update: api-1\n    activate: TERMINATE\n    verify: { stable: 5s, timeout: 10s }\n");
+        assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
+
+        watchers.forEach(Runnable::run);
+
+        assertThat(mark(1).orElseThrow().pending()).isEqualTo(PendingType.RESTART);
+    }
+
+    @Test
+    public void files_that_cannot_be_verified_later_end_the_run_before_the_stop() throws Exception {
+        agent.checks.put("host-1", configChange("api"));
+        RolloutPreviewResponse preview = preview(HEAD + "steps:\n  - update: api-1\n  - stop: api-1\n  - start: api-1\n");
+        agent.onCheck = it -> {
+            if (agent.changes.contains("push host-1")) {
+                agent.checks.put("host-1", "Something new\n");
+            }
+        };
 
         RunRecord run = finish(startRun(preview));
 
-        assertThat(run.getSteps().get(0).getStatusText()).contains("told to stop");
-        assertThat(agent.changes).isEmpty();
-
-        // another process
-        agent.running("host-1");
-        assertThat(run(HEAD + "steps:\n  - update: api-1\n").getStatus()).isEqualTo(RunStatus.DONE);
+        assertThat(statuses(run)).containsExactly(StepStatus.FAILED, StepStatus.PENDING, StepStatus.PENDING);
+        assertThat(agent.isRunning("host-1")).isTrue();
     }
 
     @Test
-    public void a_manual_stop_does_not_need_to_know_the_process() {
-        AtomicBoolean sent = new AtomicBoolean();
-        agent.unreachable.add("host-1");
-
-        manual.signal(address(1), ServiceActionType.DOWN, () -> sent.set(true));
-
-        assertThat(sent).isTrue();
-    }
-
-    @Test
-    public void the_rest_that_does_not_fit_is_continued_in_parts() throws Exception {
+    public void the_rest_that_does_not_fit_is_refused_with_a_reason() throws Exception {
         StringBuilder yaml = new StringBuilder(HEAD + "steps:\n  - update: api-1\n    activate: STOP_START\n");
         for (int i = 0; i < 199; i++) {
             repo.app("many-" + i, "api", "host-" + (i + 10));
-            agent.running("host-" + (i + 10));
+            // nothing to watch: hundreds of watchers would push the common clock past their deadline
+            agent.runningForHours("host-" + (i + 10));
             yaml.append("  - update: many-").append(i).append('\n');
         }
         repo.commit("many");
@@ -755,9 +789,7 @@ public class RolloutServiceTest {
         agent.unreachable.clear();
         agent.stopped("host-1");
 
-        String rest = resume(id);
-
-        assertThat(rest).startsWith("title: \"Continue, a part: ").contains("- start: api-1", "many-197").doesNotContain("many-198");
+        assertThat(error(() -> resume(id)).toString()).contains("201 steps", "the limits are 200");
         assertThat(service.viewRun(new RolloutRunIdRequest(id)).unfinished()).extracting(UnfinishedService::appName).containsExactly("api-1");
     }
 
