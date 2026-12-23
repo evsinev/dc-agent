@@ -21,9 +21,15 @@ public class TempFile implements Closeable {
     private static final String  DEBUG_KEEP_TEMP_FILE = System.getenv("DEBUG_KEEP_TEMP_FILE");
     private static final boolean KEEP_TEMP_FILE       = hasText(DEBUG_KEEP_TEMP_FILE) && parseBoolean(DEBUG_KEEP_TEMP_FILE);
 
-    private final File file;
+    private final File    file;
+    private final boolean keep;
 
     public TempFile(String aName, String aExtension) {
+        this(aName, aExtension, KEEP_TEMP_FILE);
+    }
+
+    TempFile(String aName, String aExtension, boolean aKeep) {
+        keep = aKeep;
         try {
             Path tempPath;
             if (java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
@@ -62,8 +68,9 @@ public class TempFile implements Closeable {
 
     @Override
     public void close() throws IOException {
-        if (KEEP_TEMP_FILE) {
-            LOG.warn("Temp file did not delete {}", file.getAbsolutePath());
+        if (keep) {
+            LOG.warn("Temp file is kept because of DEBUG_KEEP_TEMP_FILE: {}", file.getAbsolutePath());
+            return;
         }
 
         if(file.exists()) {
